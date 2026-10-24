@@ -10,6 +10,7 @@
     python3 host/nor_id.py            # 默认 SPI 6 MHz（div=4）
     python3 host/nor_id.py --div 8    # 3 MHz，杜邦线较长时更稳
     python3 host/nor_id.py -v         # 打印收发的原始帧
+    python3 host/nor_id.py --status --diag-latency   # 延迟诊断（需 DIAG_LATENCY 固件）
 
 依赖::
 
@@ -69,7 +70,10 @@ CMD_SPI_XFER = 0x11
 # It keeps working when the bulk endpoints are dead, so it is used to tell
 # "old firmware" apart from "wrong wiring".
 VENDOR_REQ_STATUS = 0x42
+# 发布固件返回 32 字节；`make DIAG_LATENCY=1` 的诊断固件扩展到 64 字节，
+# 由 --diag-latency（或 --status --diag-latency）显式请求，默认与发布版一致。
 VENDOR_STATUS_LEN = 32
+VENDOR_STATUS_LEN_DEBUG = 64
 
 ST_OK = 0x00
 
@@ -153,20 +157,21 @@ class Bridge:
         return bytes(buf)
 
     # ------------------------------------------------------------ 状态查询
-    def vendor_status(self):
+    def vendor_status(self, length=None):
         """读固件状态（走 EP0，不依赖 bulk）。不支持时返回 None。"""
+        n = length or VENDOR_STATUS_LEN
         try:
             raw = self.dev.ctrl_transfer(0xC0, VENDOR_REQ_STATUS, 0, 0,
-                                         VENDOR_STATUS_LEN, TIMEOUT_MS)
+                                         n, TIMEOUT_MS)
         except usb.core.USBError:
             return None
         raw = bytes(raw)
-        # The first 16 bytes are the stable part; newer builds append
-        # diagnostic counters.  Accept either length.
+        # The first 16 bytes are the stable part; a DEBUG build appends the
+        # latency counters.  Accept a short reply and zero-pad it.
         if len(raw) < 16 or raw[:3] != b"CSP":
             return None
-        if len(raw) < VENDOR_STATUS_LEN:
-            raw += bytes(VENDOR_STATUS_LEN - len(raw))
+        if len(raw) < n:
+            raw += bytes(n - len(raw))
         return raw
 
     # ------------------------------------------------------------ 命令封装
@@ -274,6 +279,24 @@ def report(jdec):
     return True
 
 
+def latency_summary(st):
+    """把 64 字节状态里的延迟计数器格式化成累计平均（DEBUG 固件）。"""
+    def u32(o):
+        return st[o] | (st[o + 1] << 8) | (st[o + 2] << 16) | (st[o + 3] << 24)
+
+    micro = 1000.0 / (st[52] | (st[53] << 8) or 1)
+    rp = st[32] | (st[33] << 8)
+    wp = st[42] | (st[43] << 8)
+    parts = []
+    if rp:
+        parts.append("读 %d 包, SPI %.1f us/包, USB 等待 %.1f us/包"
+                     % (rp, u32(34) * micro / rp, u32(38) * micro / rp))
+    if wp:
+        parts.append("写 %d 包, SPI %.1f us/包, USB 等待 %.1f us/包"
+                     % (wp, u32(44) * micro / wp, u32(48) * micro / wp))
+    return "；".join(parts) if parts else "尚无数据"
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="读取 SPI NOR Flash 的 JEDEC ID",
@@ -287,7 +310,13 @@ def main():
                     help="打印原始 USB 帧")
     ap.add_argument("--status", action="store_true",
                     help="只读固件状态（EP0），不做 SPI 操作")
+    ap.add_argument("--diag-latency", action="store_true",
+                    help="读取延迟诊断（需要 make DIAG_LATENCY=1 的固件）")
     args = ap.parse_args()
+
+    global VENDOR_STATUS_LEN
+    if args.diag_latency:
+        VENDOR_STATUS_LEN = VENDOR_STATUS_LEN_DEBUG
 
     if args.div < 2:
         sys.exit("--div 最小为 2（SCK = Fsys/2）")
@@ -329,6 +358,8 @@ def main():
                   % (st[17], st[18], st[19]))
             print("控制     : USB_CTRL=%02X UDEV_CTRL=%02X"
                   % (st[13], st[14]))
+        if args.diag_latency and len(st) >= 56 and st[54] == 1:
+            print("延迟累计 : " + latency_summary(st))
         if args.status:
             return 0
     else:

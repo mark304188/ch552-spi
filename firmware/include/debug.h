@@ -11,6 +11,12 @@ void CfgFsys(void);
 void mDelayuS(uint16_t n);
 void mDelaymS(uint16_t n);
 
+#if DIAG_LATENCY
+/* Free-running Timer0 (mode 1, Fsys/12) used by the latency diagnostics. */
+void timer_init(void);
+uint16_t timer_now(void);
+#endif
+
 void mInitSTDIO(void);
 int putchar(int c);
 int getchar(void);

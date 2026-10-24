@@ -65,6 +65,9 @@ void main(void)
     /* 24 MHz system clock from the internal oscillator / PLL. */
     CfgFsys();
     mDelaymS(5); /* let the internal oscillator settle after the change */
+#if DIAG_LATENCY
+    timer_init();
+#endif
 
     /* Idle every board-owned pin before USB enumerates, so a flash that is
      * powered together with the bridge never sees a spurious select or

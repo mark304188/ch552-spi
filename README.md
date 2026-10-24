@@ -74,9 +74,13 @@ sudo apt install sdcc
 # 或下载官方二进制包，解压后把 bin 加入 PATH
 # https://sourceforge.net/projects/sdcc/files/sdcc-linux-amd64/
 
-make                      # 24 MHz，USB 5V 供电（默认）
+make                      # 24 MHz，USB 5V 供电（默认，与发布固件一致）
 make FREQ_SYS=12000000    # 3.3V 供电时使用
+make DIAG_LATENCY=1       # 带 Timer0 延迟诊断（EP0 状态 64 字节）
 ```
+
+`make DIAG_LATENCY=1` 只在排查吞吐问题时使用：它会在 USB 等待和 SPI 搬移处插入
+计时点，固件变大、每包多约 3 µs。默认构建不含任何诊断代码。
 
 如果 SDCC 不在 PATH 里，可以显式指定：
 

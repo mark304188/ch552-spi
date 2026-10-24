@@ -26,12 +26,28 @@
 #include "spi.h"
 #include "usb.h"
 #include "protocol.h"
+#include "debug.h"
 
 /* The reply staging buffer lives in usb.c with an absolute xRAM address.
  * It is declared here rather than in a header because SDCC rejects an
  * extern declaration that is followed by an __at() definition inside the
  * same translation unit, and usb.c is where it is defined. */
 extern uint8_t __xdata usb_reply_buf[];
+
+/* Latency diagnostics: `make DEBUG=1` enables Timer0 marks around the USB
+ * wait and the SPI shift in the hot paths.  The marks are compiled out of
+ * the default build, so the released firmware keeps its original timing. */
+#if DIAG_LATENCY
+static __xdata uint16_t dbg_t0;
+static __xdata uint16_t dbg_t1;
+#define DIAG_T0()   (dbg_t0 = timer_now())
+#define DIAG_ACC(a) (dbg_t1 = timer_now(), (a) += (uint16_t)(dbg_t1 - dbg_t0))
+#define DIAG_PKT(c) ((c)++)
+#else
+#define DIAG_T0()
+#define DIAG_ACC(a)
+#define DIAG_PKT(c)
+#endif
 
 /*---------------------------------------------------------------*
  * Configuration state                                          *
@@ -114,7 +130,9 @@ static uint8_t stream_write(uint32_t total)
     uint8_t n;
 
     while (total) {
+        DIAG_T0();
         n = stream_wait_frame();
+        DIAG_ACC(dbg_wr_wait);
         if (n == 0) {
             return ST_TIMEOUT;
         }
@@ -126,8 +144,11 @@ static uint8_t stream_write(uint32_t total)
          * busy.  The double buffer guarantees the half we are reading is
          * not re-used until the next frame has been consumed and released. */
         stream_release_frame();
+        DIAG_T0();
         spi_write(stream_frame, n);
+        DIAG_ACC(dbg_wr_spi);
         total -= n;
+        DIAG_PKT(dbg_wr_pkts);
     }
     return ST_OK;
 }
@@ -140,6 +161,7 @@ static uint8_t stream_read(uint32_t total)
     uint16_t spins;
 
     while (total) {
+        DIAG_T0();
         spins = 0;
         do {
             buf = usb_in_claim();
@@ -148,15 +170,19 @@ static uint8_t stream_read(uint32_t total)
             }
             usb_service();
         } while (++spins != 0);
+        DIAG_ACC(dbg_rd_wait);
 
         if (!buf) {
             return ST_TIMEOUT;
         }
 
         n = total > MAX_PACKET_SIZE ? MAX_PACKET_SIZE : (uint8_t)total;
+        DIAG_T0();
         spi_read_fill(buf, n);
+        DIAG_ACC(dbg_rd_spi);
         usb_in_send(n);
         total -= n;
+        DIAG_PKT(dbg_rd_pkts);
     }
     return ST_OK;
 }
@@ -402,15 +428,18 @@ static uint8_t nor_program(void)
         spi_put((uint8_t)acc_addr);
 
         while (acc_left) {
+            DIAG_T0();
             if (!out_fill()) {
                 CS_DEASSERT();
                 out_drop();
                 return ST_TIMEOUT;
             }
+            DIAG_ACC(dbg_wr_wait);
             n = pend_len;
             if (acc_left < (uint32_t)n) {
                 n = (uint8_t)acc_left;
             }
+            DIAG_T0();
             if (n == pend_len) {
                 uint8_t __xdata *p = stream_frame + pend_off;
                 out_consume(n); /* release first: overlap USB and SPI */
@@ -419,6 +448,8 @@ static uint8_t nor_program(void)
                 spi_write(stream_frame + pend_off, n);
                 out_consume(n);
             }
+            DIAG_ACC(dbg_wr_spi);
+            DIAG_PKT(dbg_wr_pkts);
             acc_left -= n;
             acc_total -= n;
             acc_addr += n;
@@ -571,15 +602,18 @@ static uint8_t nand_program_pages(void)
 
         acc_left = (uint16_t)(nand_page_size + nand_oob_size);
         while (acc_left) {
+            DIAG_T0();
             if (!out_fill()) {
                 CS_DEASSERT();
                 out_drop();
                 return ST_TIMEOUT;
             }
+            DIAG_ACC(dbg_wr_wait);
             n = pend_len;
             if (acc_left < (uint32_t)n) {
                 n = (uint8_t)acc_left;
             }
+            DIAG_T0();
             if (n == pend_len) {
                 uint8_t __xdata *p = stream_frame + pend_off;
                 out_consume(n); /* release first: overlap USB and SPI */
@@ -588,6 +622,8 @@ static uint8_t nand_program_pages(void)
                 spi_write(stream_frame + pend_off, n);
                 out_consume(n);
             }
+            DIAG_ACC(dbg_wr_spi);
+            DIAG_PKT(dbg_wr_pkts);
             acc_left -= n;
         }
         CS_DEASSERT();

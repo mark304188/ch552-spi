@@ -12,6 +12,7 @@
     python3 host/speedtest.py --size 1M -y    # 1 MiB，跳过确认
     python3 host/speedtest.py --no-write      # 只测读取速度
     python3 host/speedtest.py --no-erase -y   # 空白区域直接编程
+    python3 host/speedtest.py --diag-latency   # 附带固件侧延迟统计（需 DIAG_LATENCY 固件）
 
 注意：擦除和写入会覆盖目标区域，默认会要求确认。
 """
@@ -264,6 +265,47 @@ def read_region(br, addr, size):
 
 # ------------------------------------------------------------------ 校验
 
+def read_latency(br):
+    """解析 EP0 状态里的延迟计数（只对 make DIAG_LATENCY=1 的固件有效）。"""
+    st = br.vendor_status(64)
+    if not st or len(st) < 56 or st[54] != 1:
+        return None
+
+    def u32(o):
+        return st[o] | (st[o + 1] << 8) | (st[o + 2] << 16) | (st[o + 3] << 24)
+
+    return {
+        "rd_pkts": st[32] | (st[33] << 8),
+        "rd_spi": u32(34),
+        "rd_wait": u32(38),
+        "wr_pkts": st[42] | (st[43] << 8),
+        "wr_spi": u32(44),
+        "wr_wait": u32(48),
+        "khz": st[52] | (st[53] << 8),
+    }
+
+
+def report_latency(lat0, lat1):
+    if not lat0 or not lat1:
+        print("延迟统计 : 固件未提供（需要 make DIAG_LATENCY=1 构建）")
+        return
+    micro = 1000.0 / (lat1["khz"] or 1)
+
+    def delta(key, mask):
+        return (lat1[key] - lat0[key]) & mask
+
+    rp = delta("rd_pkts", 0xFFFF)
+    wp = delta("wr_pkts", 0xFFFF)
+    if rp:
+        print("  读 : %5d 包, SPI 填充 %6.1f us/包, USB 等待 %6.1f us/包"
+              % (rp, delta("rd_spi", 0xFFFFFFFF) * micro / rp,
+                 delta("rd_wait", 0xFFFFFFFF) * micro / rp))
+    if wp:
+        print("  写 : %5d 包, SPI 移动 %6.1f us/包, USB 等待 %6.1f us/包"
+              % (wp, delta("wr_spi", 0xFFFFFFFF) * micro / wp,
+                 delta("wr_wait", 0xFFFFFFFF) * micro / wp))
+
+
 def compare(written, read_back):
     """返回 (是否一致, 首个差异偏移, 差异字节数)。
 
@@ -340,6 +382,8 @@ def main():
     ap.add_argument("--erase-only", action="store_true",
                     help="只测擦除速度")
     ap.add_argument("-y", "--yes", action="store_true", help="跳过确认")
+    ap.add_argument("--diag-latency", action="store_true",
+                    help="读取延迟诊断（需要 make DIAG_LATENCY=1 的固件）")
     ap.add_argument("-v", "--verbose", action="store_true",
                     help="打印每条命令的原始帧")
     args = ap.parse_args()
@@ -404,6 +448,7 @@ def main():
     for _ in range(5):
         read_status(br)
     poll_ms = (time.perf_counter() - t0) * 1000.0 / 5
+    lat0 = read_latency(br) if args.diag_latency else None
 
     sectors = size // SECTOR
     pages = size // PAGE
@@ -475,6 +520,11 @@ def main():
         read_back, t_read = read_region(br, addr, size)
         print("    用时 %.3f s  (%s)" % (t_read, rate(size, t_read)))
         print()
+        if args.diag_latency:
+            lat1 = read_latency(br)
+            if lat1:
+                print("[5] 延迟统计 (tick %.2f us)" % (1000.0 / lat1["khz"]))
+            report_latency(lat0, lat1)
 
     # ---------------------------------------------------------- 校验
     ok = True

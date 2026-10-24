@@ -65,9 +65,14 @@ Requires SDCC 4.x (4.2.0 recommended).
 
 ```bash
 sudo apt install sdcc          # Debian/Ubuntu
-make                           # 24 MHz, 5 V supply (default)
+make                           # 24 MHz, 5 V supply (default, release build)
 make VCC=3V3                   # 3.3 V -> 12 MHz, SPI up to 6 MHz
+make DIAG_LATENCY=1            # Timer0 latency diagnostics (64-byte status)
 ```
+
+`make DIAG_LATENCY=1` is only for throughput investigations: it inserts Timer0 marks
+around the USB waits and SPI transfers, which grows the image and costs about
+3 us per packet. The default build contains no diagnostic code.
 
 If SDCC is not on `PATH`:
 

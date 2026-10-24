@@ -51,6 +51,29 @@ void CfgFsys(void)
     SAFE_MOD = 0x00;
 }
 
+#if DIAG_LATENCY
+/* Free-running 16-bit counter: Timer0 mode 1 clocked at Fsys/12
+ * (0.5 us/tick at 24 MHz).  Used only by the latency diagnostics. */
+void timer_init(void)
+{
+    TMOD = (TMOD & 0xF0) | 0x01;
+    TH0 = 0;
+    TL0 = 0;
+    TR0 = 1;
+}
+
+uint16_t timer_now(void)
+{
+    uint8_t hi, lo;
+
+    do {
+        hi = TH0;
+        lo = TL0;
+    } while (hi != TH0);
+    return ((uint16_t)hi << 8) | lo;
+}
+#endif /* DIAG_LATENCY */
+
 /* Rough microsecond delay.
  *
  * NOTE: the WCH/Keil SDK uses SAFE_MOD++ as a 2-cycle delay element because

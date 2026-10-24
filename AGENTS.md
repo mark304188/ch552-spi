@@ -54,6 +54,7 @@ CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出�
 ```bash
 make                 # 5V / 24 MHz（默认），SPI 最高 12 MHz
 make VCC=3V3         # 3.3V / 12 MHz，SPI 最高 6 MHz
+make DIAG_LATENCY=1  # 带延迟诊断（默认构建必须与发布版一致）
 make flash           # ch55xtool，需要板子先按住 BOOT 上电
 ```
 
@@ -137,6 +138,10 @@ bulk 没反应时先跑 `nor_id.py --status`：
 | `tick` 不涨、`isr` 暴涨 | 中断风暴 |
 
 可选 UART0：`make EXTRA_FLAGS=-DDE_PRINTF=1`（P3.1 TX / P3.0 RX，115200）。
+
+吞吐排查用 `make DIAG_LATENCY=1`：Timer0 在 USB 等待和 SPI 搬移处打点，EP0 状态
+从 32 字节扩到 64 字节（偏移见 `usb.c`），上位机加 `--diag-latency` 才读取。
+默认构建不带诊断代码，必须与发布固件逐字节一致。
 
 ## 已知未完成
 

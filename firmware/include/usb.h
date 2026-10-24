@@ -22,9 +22,28 @@
 /* Vendor control request used to report firmware/endpoint state over EP0.
  * Works even if the bulk endpoints are misbehaving. */
 #define VENDOR_REQ_STATUS 0x42
+
+/* The released layout is 32 bytes.  A `make DEBUG=1` build appends the
+ * timer-based latency counters (see protocol.c) and reports 64 bytes, so
+ * the status request length tells the host which build it is talking to. */
+#if DIAG_LATENCY
+#define VENDOR_STATUS_LEN 64
+#else
 #define VENDOR_STATUS_LEN 32
+#endif
 
 #define MAX_PACKET_SIZE 64
+
+#if DIAG_LATENCY
+/* Latency diagnostics filled in by protocol.c (64 B vendor status). */
+#define LAT_TICKS_KHZ (FREQ_SYS / 12000)
+extern volatile __xdata uint32_t dbg_rd_spi;
+extern volatile __xdata uint32_t dbg_rd_wait;
+extern volatile __xdata uint32_t dbg_wr_spi;
+extern volatile __xdata uint32_t dbg_wr_wait;
+extern volatile __xdata uint16_t dbg_rd_pkts;
+extern volatile __xdata uint16_t dbg_wr_pkts;
+#endif
 #define EP0_SIZE 64
 
 /* Total length of the configuration descriptor blob: 9 (config) + 9

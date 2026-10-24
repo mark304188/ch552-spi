@@ -74,6 +74,14 @@ ifdef ALLOW_OVERCLOCK
 CFLAGS += -DALLOW_OVERCLOCK=1
 endif
 
+# Latency diagnostics: `make DIAG_LATENCY=1` instruments the stream/program
+# hot paths with Timer0 and widens the EP0 status reply to 64 bytes.  The
+# default build is the released firmware (32-byte status, no counters).
+ifeq ($(DIAG_LATENCY),1)
+CFLAGS += -DDIAG_LATENCY=1
+$(info Build: latency diagnostics enabled)
+endif
+
 # Free-form extra flags, e.g. make EXTRA_FLAGS=-DDE_PRINTF=1 for UART debug.
 CFLAGS += $(EXTRA_FLAGS)
 

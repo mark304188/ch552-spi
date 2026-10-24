@@ -116,7 +116,16 @@ static uint8_t __xdata *ep3_out_ptr;
 volatile __idata uint16_t dbg_tick; /* incremented by the main loop */
 static volatile __idata uint8_t dbg_isr;   /* total USB interrupts     */
 static volatile __idata uint8_t dbg_out;   /* EP3 OUT events           */
-static volatile __idata uint8_t dbg_in;    /* EP2 IN events            */
+static volatile __idata uint8_t dbg_in;
+
+#if DIAG_LATENCY
+volatile __xdata uint32_t dbg_rd_spi;
+volatile __xdata uint32_t dbg_rd_wait;
+volatile __xdata uint32_t dbg_wr_spi;
+volatile __xdata uint32_t dbg_wr_wait;
+volatile __xdata uint16_t dbg_rd_pkts;
+volatile __xdata uint16_t dbg_wr_pkts;
+#endif
 static volatile __idata uint8_t dbg_setup; /* EP0 SETUP events         */
 static volatile __idata uint8_t dbg_rxlen; /* last USB_RX_LEN          */
 volatile __idata uint8_t dbg_cmd;          /* last command dispatched  */
@@ -350,6 +359,33 @@ static void ep0_fill_status(void)
     ep0_buf[13] = USB_CTRL;
     ep0_buf[14] = UDEV_CTRL;
     ep0_buf[15] = ep3_had_frame;
+
+#if DIAG_LATENCY
+    /* Latency diagnostics (timer ticks, see debug.c): */
+    ep0_buf[32] = (uint8_t)dbg_rd_pkts;
+    ep0_buf[33] = (uint8_t)(dbg_rd_pkts >> 8);
+    ep0_buf[34] = (uint8_t)dbg_rd_spi;
+    ep0_buf[35] = (uint8_t)(dbg_rd_spi >> 8);
+    ep0_buf[36] = (uint8_t)(dbg_rd_spi >> 16);
+    ep0_buf[37] = (uint8_t)(dbg_rd_spi >> 24);
+    ep0_buf[38] = (uint8_t)dbg_rd_wait;
+    ep0_buf[39] = (uint8_t)(dbg_rd_wait >> 8);
+    ep0_buf[40] = (uint8_t)(dbg_rd_wait >> 16);
+    ep0_buf[41] = (uint8_t)(dbg_rd_wait >> 24);
+    ep0_buf[42] = (uint8_t)dbg_wr_pkts;
+    ep0_buf[43] = (uint8_t)(dbg_wr_pkts >> 8);
+    ep0_buf[44] = (uint8_t)dbg_wr_spi;
+    ep0_buf[45] = (uint8_t)(dbg_wr_spi >> 8);
+    ep0_buf[46] = (uint8_t)(dbg_wr_spi >> 16);
+    ep0_buf[47] = (uint8_t)(dbg_wr_spi >> 24);
+    ep0_buf[48] = (uint8_t)dbg_wr_wait;
+    ep0_buf[49] = (uint8_t)(dbg_wr_wait >> 8);
+    ep0_buf[50] = (uint8_t)(dbg_wr_wait >> 16);
+    ep0_buf[51] = (uint8_t)(dbg_wr_wait >> 24);
+    ep0_buf[52] = (uint8_t)LAT_TICKS_KHZ;
+    ep0_buf[53] = (uint8_t)(LAT_TICKS_KHZ >> 8);
+    ep0_buf[54] = 1; /* latency layout version */
+#endif
     ep0_buf[16] = ep3_frame_len;
     ep0_buf[17] = reply_len;
     ep0_buf[18] = reply_off;
