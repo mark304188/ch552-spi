@@ -157,25 +157,56 @@ void spi_xfer_buf(uint8_t __xdata *buf, uint8_t __xdata *rbuf, uint8_t len)
     }
 }
 
+/* The two arguments are only referenced from the inline assembly below. */
+#pragma disable_warning 85
 void spi_read_fill(uint8_t __xdata *dst, uint8_t len)
 {
-    uint8_t n = len;
+    /* Hand-written loop: the C version makes SDCC spill dst to r6/r7 and
+     * reload it through dpl/dph for every byte, which costs 8 of the 16
+     * Fsys cycles a 12 MHz byte takes.  Keeping the pointer in dptr and
+     * storing the previous byte while the next one shifts brings the loop
+     * down to the SPI transfer time.
+     *
+     * Timing note: after a write to SPI0_DATA the engine needs about 7
+     * Fsys cycles before it drops S0_FREE.  The mov a,r4 below is what
+     * keeps the first S0_FREE poll at that point; removing it makes the
+     * poll see the stale "idle" level and the read data shifts by one
+     * byte (measured: 1 MiB verify failed from +0x1).  Do not shorten the
+     * prologue of the loop without re-checking this.
+     *
+     * On entry dpl/dph hold dst and _spi_read_fill_PARM_2 holds len. */
+    __asm
+        mov  a, _spi_read_fill_PARM_2
+        jz   rf_done
+        mov  r5, a
 
-    if (n == 0) {
-        return;
-    }
+        mov  _SPI0_DATA, #0xff
+        mov  r4, #0xc8          ; bounded first-byte wait (~200 spins)
+rf_wait0:
+        jb   _S0_FREE, rf_first
+        djnz r4, rf_wait0
+        mov  _spi_bus_ok, #0x00
+        ret
 
-    SPI0_DATA = 0xFF;
-    if (!spi_wait_idle()) {
-        spi_bus_ok = 0;
-        return;
-    }
-    *dst++ = SPI0_DATA;
+rf_first:
+        mov  r4, _SPI0_DATA     ; v = first byte
+        dec  r5
+        jz   rf_last
 
-    while (--n) {
-        SPI0_DATA = 0xFF;
-        while (S0_FREE == 0)
-            ;
-        *dst++ = SPI0_DATA;
-    }
+rf_loop:
+        mov  _SPI0_DATA, #0xff  ; start the next byte
+        mov  a, r4              ; 1 cycle, see the S0_FREE note below
+        movx @dptr, a           ; store the previous one while it shifts
+        inc  dptr
+rf_wait:
+        jnb  _S0_FREE, rf_wait
+        mov  r4, _SPI0_DATA     ; v = this byte
+        djnz r5, rf_loop
+
+rf_last:
+        mov  a, r4
+        movx @dptr, a
+rf_done:
+        ret
+    __endasm;
 }
