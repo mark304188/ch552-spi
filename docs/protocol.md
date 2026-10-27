@@ -623,10 +623,11 @@ CMD_STREAM_WRITE count=0 pre=[20, A2, A1, A0]       -> 1   # 4 KB 扇区擦除
 |---|---|
 | USB 帧 | 1 ms，64 字节 bulk 帧 |
 | 命令往返（OUT+IN） | ≤ 2 帧 |
-| SPI 字节 | ~16 个 Fsys 周期（≈0.67 µs @12 MHz SCK，Fsys=24 MHz） |
+| SPI 字节 | ~16 个 Fsys 周期移位 + 流水线开销（实测 ~2 µs/B @12 MHz SCK） |
 | 页编程 256 B | 1 命令帧 + 4 数据帧 + 1 状态帧 |
-| 理论 SPI 吞吐 | ~1.2 MB/s |
-| 实测瓶颈 | USB 全速 bulk（0.5–0.9 MB/s） |
+| 理论 SPI 移位吞吐 | ~1.5 MB/s（含字节间隙后 ~0.5 MB/s） |
+| 实测吞吐 | NOR 读 670 / 写 305 KiB/s；NAND 读 641 / 写 500 KiB/s |
+| 实测瓶颈 | 读已贴近 USB IN 上限；写受 Flash tPP + USB OUT 共同限制 |
 
 ---
 

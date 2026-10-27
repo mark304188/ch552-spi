@@ -200,20 +200,21 @@ print("id", r[2:5].hex())                  # r[1] is the byte clocked during 0x9
   | Path | Write | Erase |
   |---|---|---|
   | Host-driven (`CMD_STREAM_WRITE`) | 10 KiB/s | 72 KiB/s |
-  | Firmware loop, 6 MHz | 183 KiB/s | 126 KiB/s |
-  | Firmware loop, 12 MHz | **250 KiB/s** | **122 KiB/s** |
+  | Firmware loop, 12 MHz | **305 KiB/s** | **122 KiB/s** |
 
-  NOR read is about **459 KiB/s** at 12 MHz (Windows/WinUSB, verified).
+  NOR read is about **670 KiB/s** at 12 MHz (verified).  The `spi_read_fill`
+  and `spi_write` hot paths are hand-written assembly loops in a C frame
+  (the prefetch overlaps the shift), which is roughly the limit of the
+  CH552 CPU next to the 12 MHz SPI shift itself.
 
-* SPI NAND (DS35M1GA, 1.8 V, 2048+64, no ECC), Windows/WinUSB, 1 MiB verified:
+* SPI NAND (DS35M1GA, 1.8 V, 2048+64, no ECC), 1 MiB verified:
 
   | Path | Write | Read |
   |---|---|---|
   | Host-driven (`CMD_STREAM_*`) | 42 KiB/s | 55 KiB/s |
-  | Firmware loop, 6 MHz | 195 KiB/s | 263 KiB/s |
-  | Firmware loop, 12 MHz | **434 KiB/s** | **438 KiB/s** |
-  | + on-die ECC | ~430 KiB/s | ~430 KiB/s |
-  | + host BCH-4 | ~430 KiB/s | ~430 KiB/s |
+  | Firmware loop, 12 MHz | **500 KiB/s** | **641 KiB/s** |
+  | + on-die ECC | ≈500 KiB/s | ≈500 KiB/s |
+  | + host BCH-4 | ≈500 KiB/s | ≈500 KiB/s |
 
   > The table is pure sequential throughput, **without bad-block scanning or
   > erase**. A real burn must first read the bad-block marker from page 1/2 of
@@ -235,7 +236,7 @@ Verified on a common CH552 SPI programmer board (`/WP`=P3.2, `/HOLD`=P3.4):
 | JEDEC ID @ 12 MHz | same (maximum SPI clock works) |
 | RDSR | `0x00` (WIP=0, WEL=0) |
 | Read at address 0 | all `0xFF` (blank), repeatable |
-| Accelerated R/W | 64 KiB @ 12 MHz, write 250 / read 459 KiB/s, verified |
+| Accelerated R/W | 64 KiB @ 12 MHz, write 305 / read 670 KiB/s, verified |
 
 Page program/erase/verify, SPI NAND and ECC have all been verified on hardware.
 Not yet verified: bad-block replacement, 4-byte-address NOR, x2/x4 modes and

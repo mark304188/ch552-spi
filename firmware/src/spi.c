@@ -111,8 +111,36 @@ uint8_t spi_xfer(uint8_t dat)
     return SPI0_DATA;
 }
 
+/* Scratch for the hand-written loop below: __asm blocks can only
+ * reference static/global symbols, so the loop state (pointer low/high,
+ * remaining count) lives here.  Filled once per packet, not per byte. */
+static uint8_t spi_wr_lo;
+static uint8_t spi_wr_hi;
+static uint8_t spi_wr_cnt;
+
 void spi_write(const uint8_t __xdata *buf, uint8_t len)
 {
+    /* C driver + hand-written inner loop.  Whole-function __asm variants
+     * all corrupted the transfer even when the loop body was a
+     * byte-for-byte copy of the SDCC code: without a C body SDCC does
+     * not emit the calling-convention prologue the callers rely on, so
+     * the two sides disagree about live registers.  Keeping the C frame
+     * (SDCC handles parameters and register saving) and only writing
+     * the per-byte body in assembly works correctly.
+     *
+     * Prefetch variant: the next byte is only FETCHED while the current
+     * one shifts; the SPI0_DATA write happens after S0_FREE confirms the
+     * current byte is done, so a second byte is never queued behind a
+     * shifting one.
+     *
+     * A tx-FIFO variant was measured and rejected: polling S0_T_FIFO
+     * right after the SPI0_DATA write never blocks (the FIFO count, like
+     * S0_FREE, only updates some cycles after the write), so two bytes
+     * got written back to back and only every second one reached the bus
+     * (45.2 us/packet of half-data, verify failed from +0x2).  Making it
+     * work would need the same "wait for the bit to first go active, then
+     * go idle" treatment as S0_FREE; the prefetch version above is
+     * simpler and already within ~20% of the pure shift time. */
     uint8_t n = len;
 
     if (n == 0) {
@@ -126,12 +154,37 @@ void spi_write(const uint8_t __xdata *buf, uint8_t len)
     }
     SPI0_DATA; /* drain */
 
-    while (--n) {
-        SPI0_DATA = *buf++;
-        while (S0_FREE == 0)
-            ;
-        SPI0_DATA;
+    n--;                    /* first byte already sent above */
+    if (n == 0) {
+        return;
     }
+    spi_wr_lo = (uint8_t)(uintptr_t)buf;
+    spi_wr_hi = (uint8_t)((uintptr_t)buf >> 8);
+    spi_wr_cnt = n - 1;    /* loop body does n-1, the last byte is peeled */
+
+    __asm
+        mov  dpl, _spi_wr_lo
+        mov  dph, _spi_wr_hi
+        movx a, @dptr           ; prefetch the byte to send
+        inc  dptr
+        mov  r4, a
+        mov  r5, _spi_wr_cnt
+    wr_loop:
+        mov  _SPI0_DATA, r4     ; start the prefetched byte
+        movx a, @dptr           ; prefetch the next one while it shifts
+        inc  dptr
+        mov  r4, a
+    wr_wait:
+        jnb  _S0_FREE, wr_wait  ; wait for completion
+        mov  a, _SPI0_DATA      ; drain
+        djnz r5, wr_loop
+
+        ; final byte: r4 holds it, start it and wait
+        mov  _SPI0_DATA, r4
+    wr_last:
+        jnb  _S0_FREE, wr_last
+        mov  a, _SPI0_DATA      ; drain
+    __endasm;
 }
 
 void spi_xfer_buf(uint8_t __xdata *buf, uint8_t __xdata *rbuf, uint8_t len)

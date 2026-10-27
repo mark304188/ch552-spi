@@ -228,21 +228,20 @@ print("id", r[2:5].hex())                  # r[1] 是发送 0x9F 时的无效字
   | 路径 | 写入 | 擦除 |
   |---|---|---|
   | 主机逐页（`CMD_STREAM_WRITE`） | 10 KiB/s | 72 KiB/s |
-  | 固件内循环 6 MHz | 183 KiB/s | 126 KiB/s |
-  | 固件内循环 12 MHz | **250 KiB/s** | **122 KiB/s** |
+  | 固件内循环 12 MHz | **305 KiB/s** | **122 KiB/s** |
 
-  12 MHz 下 NOR 读取约 **459 KiB/s**（Windows/WinUSB，校验通过）。
+  12 MHz 下 NOR 读取约 **670 KiB/s**（校验通过）。`spi_read_fill` 与
+  `spi_write` 热路径是「C 框架 + 汇编循环」的预取流水线（取数与移位
+  重叠），这已经是 CH552 CPU 贴着 12 MHz 移位速率的极限。
 
-* SPI NAND（DS35M1GA，1.8V，2048+64，无 ECC）实测（Windows/WinUSB，
-  1 MiB 校验通过）：
+* SPI NAND（DS35M1GA，1.8V，2048+64，无 ECC）实测（1 MiB 校验通过）：
 
   | 路径 | 写入 | 读取 |
   |---|---|---|
   | 主机逐页（`CMD_STREAM_*`） | 42 KiB/s | 55 KiB/s |
-  | 固件内循环 6 MHz | 195 KiB/s | 263 KiB/s |
-  | 固件内循环 12 MHz | **434 KiB/s** | **438 KiB/s** |
-  | 同上 + 片上 ECC | ~430 KiB/s | ~430 KiB/s |
-  | 同上 + 主机 BCH-4 | ~430 KiB/s | ~430 KiB/s |
+  | 固件内循环 12 MHz | **500 KiB/s** | **641 KiB/s** |
+  | 同上 + 片上 ECC | ≈500 KiB/s | ≈500 KiB/s |
+  | 同上 + 主机 BCH-4 | ≈500 KiB/s | ≈500 KiB/s |
 
   > 上表是纯顺序读写吞吐，**不含坏块扫描和擦除**。实际烧录时 FTL/上位机
   > 需要先读每块第 1/2 页的 OOB 坏块标记并跳过坏块（1 Gbit 共 1024 块，
@@ -262,7 +261,7 @@ print("id", r[2:5].hex())                  # r[1] 是发送 0x9F 时的无效字
 | JEDEC ID @ 12 MHz | 同上（SPI 最高时钟可用） |
 | RDSR | `0x00`（WIP=0、WEL=0） |
 | 读地址 0 | 全 `0xFF`（空片），重复读取一致 |
-| 固件加速读写 | 64 KiB @ 12 MHz，写 250 / 读 459 KiB/s，校验通过 |
+| 固件加速读写 | 64 KiB @ 12 MHz，写 305 / 读 670 KiB/s，校验通过 |
 
 页编程/擦除/校验、SPI NAND、ECC 均已在硬件上验证；尚未验证的是坏块
 替换、4 字节地址 NOR、x2/x4 模式和长时间稳定性。

@@ -19,8 +19,14 @@ CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出�
    `usb.c`，必须在 `main.c` 里再声明一次：
    `void usb_isr(void) __interrupt(INT_NO_USB) __using(1);`
    不能放公共头文件（会重复定义向量表）。
-3. **SPI 主机模式等 `S0_FREE`，不要等 `S0_R_FIFO`**。后者只在从机模式维护，
-   等它会死循环、锁死整个主循环。
+3. **SPI 主机模式等 `S0_FREE`，不要等 `S0_R_FIFO`**。后者实测等它会死
+   循环、锁死整个主循环。写 `SPI0_DATA` 后约 **8 个 Fsys 周期** `S0_FREE`
+   才拉低，12 MHz 一字节保持约 16 周期后回高（实测采样 `0b01111111` +
+   `wait_idle` 自旋 1 次）。**第一次轮询必须落在第 8 周期之后**：读方向
+   `movx` 写有 7 周期、刚好够；写方向 `movx` 读只有 5 周期，必须补齐到
+   ≥8 周期，否则会把旧的空闲电平当成「已完成」，整包数据在不等 SPI 的
+   情况下冲出去。同理 `S0_T_FIFO`：写入后立即轮询读到的还是旧值（同样
+   有更新延迟），等它「先置位再清零」才有效。
 4. **命令处理里禁止无界等待主机**。所有自旋都要有上限并返回错误
    （SPI 首字节 2000 次、IN 回收 8000 次、流式帧 65536 次）。
 5. **端点缓冲布局固定**（绝对地址，不能重叠）：
@@ -31,22 +37,26 @@ CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出�
    ```
 6. **iRAM 只剩栈（约 113 B）**。新的循环状态放 `__xdata`；SDCC 默认把
    非重入函数的局部变量静态分配在 iRAM，容易撑爆 DSEG。
-7. **主频与供电绑定**：24 MHz 要求 VCC > 4.4 V；3.3 V 必须
+7. **`__asm` 只能写成「C 框架 + 汇编循环体」**。整个函数都是 `__asm`
+   时 SDCC 不生成调用约定序言，调用双方对寄存器存活的理解不一致，
+   实测任何此类版本都会写坏数据（`spi_write` 排查记录）。汇编块里
+   只能引用静态/全局符号；指针/计数先存 static `__data` 变量再进块。
+8. **主频与供电绑定**：24 MHz 要求 VCC > 4.4 V；3.3 V 必须
    `make VCC=3V3`（12 MHz）。**32 MHz 实测 USB 不枚举，不要用。**
-8. **协议字段一律小端**（addr/len/count/page）；只有 SPI 前缀字节按器件
+9. **协议字段一律小端**（addr/len/count/page）；只有 SPI 前缀字节按器件
    要求排列（NOR 地址 MSB first）。混用会导致"地址 0 正常、非零就错位"。
-9. **NOR 等待忙位要区分「没开始」和「已完成」**。命令被忽略（WP# 低、
+10. **NOR 等待忙位要区分「没开始」和「已完成」**。命令被忽略（WP# 低、
    块保护）时 WIP 不会置起，不能当成成功。
-10. **NAND（DS35M1GA）三个专有细节**：
+11. **NAND（DS35M1GA）三个专有细节**：
     - 上电后 `A0h` 块保护 = `0x38`（全片锁定），擦写会 E_FAIL；
       主机必须先 `SET FEATURE A0h=0x00` 解锁
     - `9Fh` READ ID 后跟 **1 个 dummy** 才是 ID
     - `03h` READ FROM CACHE 是「命令 + 2B 列地址 + **1 dummy** + 数据」；
       `02h` PROGRAM LOAD 没有 dummy
-11. **写路径先释放 OUT 缓冲、再移 SPI**，让 SPI 与 USB 重叠（写入 +45%）。
+12. **写路径先释放 OUT 缓冲、再移 SPI**，让 SPI 与 USB 重叠（写入 +45%）。
     `stream_write` / `stream_xfer` / `nor_program` / `nand_program_pages`
     都已按此实现，改动时别退回串行顺序。
-12. **不要提交 `host/ufprog/`**。它是 GPL-2.0-only 的本地克隆，与
+13. **不要提交 `host/ufprog/`**。它是 GPL-2.0-only 的本地克隆，与
     AGPL-3.0 不兼容，已在 `.gitignore` 中。
 
 ## 构建 / 烧录
@@ -77,14 +87,13 @@ python3 host/nand_speedtest.py --blocks 4 --div 2 --ecc host -y
 注意：host 里 `FSYS_MHZ` 写死 24，3.3V 固件下打印的 SCK 是实际值的 2 倍；
 `--div 2` 在 12 MHz 主频下实际是 6 MHz。
 
-### 基线（W25Q32 / DS35M1GA，12 MHz SPI，校验通过）
+### 基线（W25Q32 / DS35M1GA，12 MHz SPI，校验通过，固件 1.3+ 流水线版）
 
 | | 写入 | 读取 |
 |---|---|---|
-| NOR 固件加速 | 250 KiB/s | 459 KiB/s |
-| NAND 固件加速（Windows） | 434 KiB/s | 438 KiB/s |
-| NAND 固件加速（Linux VM） | 344 KiB/s | 352 KiB/s |
-| NAND + ECC（片上/主机 BCH） | ~430 KiB/s | ~430 KiB/s |
+| NOR 固件加速 | 305 KiB/s | 670 KiB/s |
+| NAND 固件加速 | 500 KiB/s | 641 KiB/s |
+| NAND + ECC（片上/主机 BCH） | ≈500 KiB/s | ≈500 KiB/s |
 
 > NAND 的数字是纯顺序读写，**不含坏块扫描**。实际烧录时 FTL/上位机要先
 > 读每块第 1/2 页 OOB 的坏块标记并跳过坏块（1 Gbit 共 1024 块，至少
