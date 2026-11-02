@@ -55,6 +55,7 @@ C_FILES := \
 	$(SRC_DIR)/protocol.c \
 	$(SRC_DIR)/board.c \
 	$(SRC_DIR)/spi.c \
+	$(SRC_DIR)/i2c.c \
 	$(SRC_DIR)/debug.c
 
 INCLUDES := -I$(INC_DIR)

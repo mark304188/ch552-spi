@@ -117,6 +117,24 @@
 #define CMD_GPIO_WRITE 0x30 /* payload [pin][value]  (no reply)    */
 #define CMD_GPIO_READ 0x31  /* payload [pin] -> 2 bytes            */
 
+/* 24Cxx I2C EEPROM in the shared 8-pin socket.  These commands take the
+ * SPI pins over as SDA/SCL and restore the SPI mux when they finish, so
+ * they can be mixed with the SPI commands in any order.
+ *
+ *   CMD_I2C_PROBE        -> [status][bitmap]   bit0..7 = 0x50..0x57
+ *   CMD_I2C_CFG          [dev7][addr_bytes][page] -> [status]
+ *                        dev7       0x50..0x57, low 3 bits drive A2..A0
+ *                        addr_bytes 1 (24C01..24C16) or 2 (24C32..)
+ *                        page       8/16/32/64/128, power of two
+ *   CMD_I2C_READ         [addr32][len32] -> data + [status]
+ *   CMD_I2C_WRITE        [addr32][len32] + data -> [status][done32]
+ *                        split at page boundaries internally, each page
+ *                        is followed by ACK polling of the write cycle */
+#define CMD_I2C_PROBE 0x50
+#define CMD_I2C_CFG 0x51
+#define CMD_I2C_READ 0x52
+#define CMD_I2C_WRITE 0x53
+
 /*---------------------------------------------------------------*
  * Reply payload layouts                                         *
  *---------------------------------------------------------------*/
@@ -135,13 +153,14 @@
 #define CAP_NOR_ACCEL 0x0040   /* CMD_NOR_PROGRAM / CMD_NOR_ERASE */
 #define CAP_NAND_ACCEL 0x0080  /* CMD_NAND_READ / PROGRAM_PAGES   */
 #define CAP_ERASE_ACCEL 0x0100 /* CMD_NOR_ERASE                   */
+#define CAP_I2C_EEPROM 0x0200  /* CMD_I2C_* (24Cxx in the socket) */
 
 /* Protocol version.  Bumped whenever the frame layout changes. */
 #define PROTO_VERSION 0x01
 
 /* Firmware version, reported by CMD_GET_INFO and the EP0 status query. */
 #define FW_VER_MAJOR 1
-#define FW_VER_MINOR 3
+#define FW_VER_MINOR 4
 
 /* Magic bytes returned by CMD_PING: ASCII "CSP". */
 #define PING_MAGIC0 'C'

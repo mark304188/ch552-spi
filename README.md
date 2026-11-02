@@ -27,6 +27,9 @@ Linux 下用 libusb/usbfs 即可，无需内核驱动。接口协议见
 * **软件控制 CS**，支持跨多个命令保持片选，适合 NOR/NAND 的多阶段时序
   （写使能 → 页编程 → 轮询状态）。
 * Linux 免驱（libusb / usbfs），Windows 侧可用 WinUSB（见下文）。
+* **同一个 8-pin 座子也支持 24Cxx I²C EEPROM**：固件把 MOSI/SCK 临时当作
+  SDA/SCL（开漏 + 内部上拉），地址脚 A0–A2 由 P1.4/P1.6/P3.2 驱动，
+  WP 由 P3.4 控制，不需要改板。
 
 ## 目录结构
 
@@ -50,6 +53,7 @@ Linux 下用 libusb/usbfs 即可，无需内核驱动。接口协议见
 │   ├── protocol.md             上位机接口文档（协议规范）
 │   └── hardware.md             引脚、接线、供电说明
 └── host/
+    ├── eeprom24.py             24Cxx I²C EEPROM 读写/校验
     ├── nor_id.py               最简 JEDEC ID 探测工具
     ├── README.md               工具用法与可复用的 Bridge 类
     └── 99-ch552-spi.rules      udev 规则（免 root 访问）
@@ -173,6 +177,14 @@ Windows 下需要两步：
 [`host/nor_id.py`](host/nor_id.py) 是一个单文件示例：读 JEDEC ID、解析
 厂商与容量，并对"没接芯片 / 接线错误"给出诊断。
 
+24Cxx I²C EEPROM 也插同一个座子：
+
+```bash
+python3 host/eeprom24.py --probe                    # 扫描 0x50..0x57
+python3 host/eeprom24.py --detect                   # 自动识别 24C02/04/08/16
+python3 host/eeprom24.py --chip 24c256 --verify dump.bin
+```
+
 ```bash
 pip install pyusb
 python3 host/nor_id.py            # 默认 6 MHz
@@ -180,7 +192,7 @@ python3 host/nor_id.py --div 8    # 3 MHz，线长时更稳
 ```
 
 ```
-桥       : 固件 v1.3, 协议 v1
+桥       : 固件 v1.4, 协议 v1
 SPI      : mode 0, SCK = 6.0 MHz (div=4)
 
 JEDEC ID : EF 40 18 00
@@ -268,7 +280,7 @@ print("id", r[2:5].hex())                  # r[1] 是发送 0x9F 时的无效字
 
 ## 版本
 
-* 固件 1.3 / 协议 1.0
+* 固件 1.4 / 协议 1.0
 * 目标芯片：CH552（CH554 兼容，但本固件未使用 USB Host 功能）
 
 ## 参考

@@ -176,6 +176,30 @@ python3 host/speedtest.py --engine fw -y   # 固件内循环（NOR 加速命令�
 > 注意：擦除和编程前都必须先发 WREN（0x06）。脚本已经处理；自己写上位机
 > 时最容易漏掉这一步，表现为“命令都成功但数据没变”。
 
+## `eeprom24.py` — 24Cxx I²C EEPROM 读写校验
+
+24 系列和 25 系列共用同一个 8-pin 座子：固件把 MOSI/SCK 临时当作
+SDA/SCL（开漏 + CH552 内部上拉，板上没有外部上拉电阻），地址脚 A2/A1/A0
+由 P3.2/P1.6/P1.4 驱动，WP 由 P3.4 控制。插上 24Cxx 后直接用这个工具。
+
+```bash
+python3 host/eeprom24.py --probe                    # 扫描 0x50..0x57
+python3 host/eeprom24.py --detect                   # 自动识别 24C01/02/04/08/16
+python3 host/eeprom24.py --chip 24c256 --read dump.bin
+python3 host/eeprom24.py --chip 24c256 --write dump.bin -y
+python3 host/eeprom24.py --chip 24c256 --verify dump.bin
+python3 host/eeprom24.py --chip 24c02 --size 256 --read dump.bin
+```
+
+* `--detect` 用「块位全 1 的地址」做只读探测，容量不够的型号会 NACK，
+  不会写坏内容；只覆盖 1 字节地址的小容量型号，24C32 及以上仍需 `--chip`。
+* `--chip` 决定容量、地址字节数（24C01–16 用 1 字节，24C32+ 用 2 字节）、
+  页大小（写分页）以及 24C04/08/16 放在器件地址里的块位数。
+* 速度约 50–100 kHz（软件 I²C + 内部上拉），写一个字节还有约 5 ms 的
+  内部写周期，整片写入按分钟计。
+* 24C04/08/16 的高位地址由固件从 `addr >> 8` 自动填进器件地址，
+  整片都能访问。
+
 ## `nand_speedtest.py` — SPI NAND ID 探测与测速
 
 针对 DS35M1GA（1.8V）/ DS35Q1GA（3.3V），1 Gbit，页 2048+64，块 64 页。

@@ -24,6 +24,7 @@
 
 #include "board.h"
 #include "spi.h"
+#include "i2c.h"
 #include "usb.h"
 #include "protocol.h"
 #include "debug.h"
@@ -55,6 +56,14 @@ static __xdata uint16_t dbg_t1;
 
 static __idata uint8_t spi_div = SPI_CK_DIV4; /* 6 MHz at Fsys = 24 MHz */
 static __idata uint8_t spi_mode3;
+
+/* 24Cxx I2C EEPROM settings (CMD_I2C_CFG).  Defaults match a 24C32/64. */
+static __idata uint8_t i2c_dev = 0x50;
+static __idata uint8_t i2c_addr_bytes = 2;
+static __idata uint8_t i2c_page = 32;
+/* 24C04/08/16 keep their high address bits in the low bits of the device
+ * address byte (1/2/3 bits), because the word address is only 8 bits. */
+static __idata uint8_t i2c_blk_bits = 0;
 static __idata uint8_t cs_held; /* CS asserted by CMD_CS, stream must not release it */
 
 /*---------------------------------------------------------------*
@@ -156,9 +165,9 @@ static uint8_t stream_write(uint32_t total)
 /* Clock `total` bytes in from the SPI bus and stream them to the host. */
 static uint8_t stream_read(uint32_t total)
 {
-    uint8_t __xdata *buf;
-    uint8_t n;
-    uint16_t spins;
+    uint8_t __xdata * __xdata buf;
+    uint8_t __xdata n;
+    uint16_t __xdata spins;
 
     while (total) {
         DIAG_T0();
@@ -191,9 +200,9 @@ static uint8_t stream_read(uint32_t total)
  * is shifted in and returned in the same order. */
 static uint8_t stream_xfer(uint32_t total)
 {
-    uint8_t __xdata *in;
-    uint8_t n;
-    uint16_t spins;
+    uint8_t __xdata * __xdata in;
+    uint8_t __xdata n;
+    uint16_t __xdata spins;
 
     while (total) {
         n = stream_wait_frame();
@@ -229,11 +238,11 @@ static uint8_t stream_xfer(uint32_t total)
  * can share one chip-select window. */
 static uint8_t run_stream(uint8_t __xdata *p, uint8_t len, uint8_t dir)
 {
-    uint32_t total;
-    uint8_t pre_len;
-    uint8_t status;
-    uint8_t own_cs;
-    uint8_t i;
+    uint32_t __xdata total;
+    uint8_t __xdata pre_len;
+    uint8_t __xdata status;
+    uint8_t __xdata own_cs;
+    uint8_t __xdata i;
 
     if (len < 4) {
         return ST_PARAM;
@@ -337,6 +346,23 @@ static void out_consume(uint8_t n)
 }
 
 /* Give the held frame back to the SIE (error paths). */
+/* Drop data frames that are already queued after a streaming command
+ * aborted: the main loop would otherwise parse them as commands and the
+ * protocol desynchronises (observed as cmd=0xE7 in the status register). */
+static void stream_discard_pending(void)
+{
+    uint8_t n;
+
+    for (n = 0; n < 4; n++) {
+        if (!ep3_frame_ready) {
+            break;
+        }
+        ep3_frame_ready = 0;
+        ep3_had_frame = 1;
+        usb_service();
+    }
+}
+
 static void out_drop(void)
 {
     if (pend_len) {
@@ -360,7 +386,7 @@ static void reply_done(uint8_t status)
 
 static uint8_t nor_sr(void)
 {
-    uint8_t v;
+    uint8_t __xdata v;
 
     CS_ASSERT();
     spi_put(0x05);
@@ -390,7 +416,7 @@ static void nor_wren(void)
  * is a wide margin. */
 static uint8_t nor_wait_ready(void)
 {
-    uint16_t spins;
+    uint16_t __xdata spins;
 
     for (spins = 0; spins < 32; spins++) {
         if (nor_sr() & 0x01) {
@@ -412,7 +438,8 @@ static uint8_t nor_wait_ready(void)
 /* Program acc_total bytes starting at acc_addr.  Pages are never crossed. */
 static uint8_t nor_program(void)
 {
-    uint8_t n, st;
+    uint8_t __xdata n;
+    uint8_t __xdata st;
 
     while (acc_total) {
         acc_left = 256UL - (acc_addr & 0xFFUL);
@@ -467,7 +494,7 @@ static uint8_t nor_program(void)
 
 static uint8_t nor_erase(void)
 {
-    uint8_t st;
+    uint8_t __xdata st;
 
     while (acc_total) {
         nor_wren();
@@ -503,7 +530,7 @@ static __xdata uint8_t nand_flags; /* bit0: READ FROM CACHE uses 0x0B */
 
 static uint8_t nand_feature(uint8_t reg)
 {
-    uint8_t v;
+    uint8_t __xdata v;
 
     CS_ASSERT();
     spi_put(0x0F);
@@ -520,8 +547,8 @@ static uint8_t nand_feature(uint8_t reg)
 
 static uint8_t nand_wait_ready(void)
 {
-    uint16_t spins;
-    uint8_t st;
+    uint16_t __xdata spins;
+    uint8_t __xdata st;
 
     for (spins = 0; spins < 32; spins++) {
         st = nand_feature(NAND_FEATURE_STATUS);
@@ -555,7 +582,7 @@ static void nand_cmd_page(uint8_t cmd, uint32_t page)
 
 static uint8_t nand_read_pages(void)
 {
-    uint8_t st;
+    uint8_t __xdata st;
 
     while (acc_total) {
         nand_cmd_page(0x13, acc_addr);
@@ -588,7 +615,8 @@ static uint8_t nand_read_pages(void)
 
 static uint8_t nand_program_pages(void)
 {
-    uint8_t n, st;
+    uint8_t __xdata n;
+    uint8_t __xdata st;
 
     while (acc_total) {
         CS_ASSERT();
@@ -644,79 +672,45 @@ static uint8_t nand_program_pages(void)
  * Accelerator entry points                                      *
  *---------------------------------------------------------------*/
 
-static uint8_t cmd_nor_program(uint8_t __xdata *p, uint8_t len)
+/* One entry point for the four block accelerators.  They only differ in
+ * the payload layout and in which worker runs, and merging them keeps four
+ * parameter/temporary blocks out of DSEG, which is completely full. */
+static uint8_t cmd_accel(uint8_t kind, uint8_t __xdata *p, uint8_t len)
 {
-    acc_done = 0;
-    if (len < 6) {
+    if (len < (kind < 2 ? 6 : 5)) {
         return ST_PARAM;
     }
     if (cs_held) {
         return ST_BUSY;
     }
+    acc_done = 0;
     acc_addr = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
-    acc_total = (uint32_t)p[3] | ((uint32_t)p[4] << 8) | ((uint32_t)p[5] << 16);
+    acc_total = (uint32_t)p[3] | ((uint32_t)p[4] << 8);
+    if (kind < 2) {
+        acc_total |= (uint32_t)p[5] << 16;
+    }
     if (acc_total == 0) {
         return ST_PARAM;
     }
+
+    if (kind == 1) { /* NOR erase: 4 KiB aligned */
+        if ((acc_addr & 0xFFFUL) || (acc_total & 0xFFFUL)) {
+            return ST_PARAM;
+        }
+        return nor_erase();
+    }
+    if (kind == 2) { /* NAND read */
+        usb_in_arm(0);
+        return nand_read_pages();
+    }
+
     out_drop();
-    return nor_program();
-}
-
-static uint8_t cmd_nor_erase(uint8_t __xdata *p, uint8_t len)
-{
-    acc_done = 0;
-    if (len < 6) {
-        return ST_PARAM;
-    }
-    if (cs_held) {
-        return ST_BUSY;
-    }
-    acc_addr = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
-    acc_total = (uint32_t)p[3] | ((uint32_t)p[4] << 8) | ((uint32_t)p[5] << 16);
-    if (acc_total == 0 || (acc_addr & 0xFFFUL) || (acc_total & 0xFFFUL)) {
-        return ST_PARAM;
-    }
-    return nor_erase();
-}
-
-static uint8_t cmd_nand_read(uint8_t __xdata *p, uint8_t len)
-{
-    if (len < 5) {
-        return ST_PARAM;
-    }
-    if (cs_held) {
-        return ST_BUSY;
-    }
-    acc_addr = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
-    acc_total = (uint16_t)p[3] | ((uint16_t)p[4] << 8);
-    if (acc_total == 0) {
-        return ST_PARAM;
-    }
-    usb_in_arm(0);
-    return nand_read_pages();
-}
-
-static uint8_t cmd_nand_program(uint8_t __xdata *p, uint8_t len)
-{
-    acc_done = 0;
-    if (len < 5) {
-        return ST_PARAM;
-    }
-    if (cs_held) {
-        return ST_BUSY;
-    }
-    acc_addr = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
-    acc_total = (uint16_t)p[3] | ((uint16_t)p[4] << 8);
-    if (acc_total == 0) {
-        return ST_PARAM;
-    }
-    out_drop();
-    return nand_program_pages();
+    return (kind == 0) ? nor_program() : nand_program_pages();
 }
 
 static void cmd_nand_set_cfg(uint8_t __xdata *p, uint8_t len)
 {
-    uint16_t pg, oob;
+    uint16_t __xdata pg, oob;
 
     if (len < 5) {
         reply_one(ST_PARAM);
@@ -765,12 +759,13 @@ static void cmd_get_info(void)
 
 static void cmd_get_caps(void)
 {
-    uint16_t caps;
-    uint8_t i;
+    uint16_t __xdata caps;
+    uint8_t __xdata i;
 
     caps = CAP_STREAM_MODE | CAP_CS_CONTROL | CAP_DUAL_BUFFER |
            CAP_XFER | CAP_SPI_CFG | CAP_GPIO |
-           CAP_NOR_ACCEL | CAP_NAND_ACCEL | CAP_ERASE_ACCEL;
+           CAP_NOR_ACCEL | CAP_NAND_ACCEL | CAP_ERASE_ACCEL |
+           CAP_I2C_EEPROM;
 
     reply_begin(CAPS_LEN, ST_OK);
     usb_reply_buf[1] = (uint8_t)(caps & 0xFF);
@@ -835,7 +830,7 @@ static void cmd_spi_write(uint8_t __xdata *p, uint8_t n)
 
 static void cmd_spi_xfer(uint8_t __xdata *p, uint8_t n)
 {
-    uint8_t i;
+    uint8_t __xdata i;
 
     if (n == 0) {
         reply_one(ST_LEN);
@@ -875,7 +870,7 @@ static void cmd_gpio_write(uint8_t __xdata *p, uint8_t n)
 
 static void cmd_gpio_read(uint8_t __xdata *p, uint8_t n)
 {
-    uint8_t v;
+    uint8_t __xdata v;
 
     if (n < 1) {
         reply_one(ST_PARAM);
@@ -892,13 +887,317 @@ static void cmd_gpio_read(uint8_t __xdata *p, uint8_t n)
 }
 
 /*---------------------------------------------------------------*
+ * 24Cxx I2C EEPROM (CMD_I2C_*)                                 *
+ *                                                              *
+ * The SPI pins are borrowed as SDA/SCL for the duration of the  *
+ * command and handed back afterwards, so SPI and I2C commands   *
+ * can be interleaved freely.                                    *
+ *---------------------------------------------------------------*/
+
+/* Release the I2C bus and restore the SPI pin mux. */
+static void i2c_bus_done(void)
+{
+    i2c_end();
+    spi_init(spi_div, spi_mode3);
+}
+
+static void cmd_i2c_probe(void)
+{
+    uint8_t __xdata i;
+    uint8_t __xdata map;
+
+    map = 0;
+    for (i = 0; i < 8; i++) {
+        i2c_begin((uint8_t)(0x50u + i)); /* drive A2..A0 for this address */
+        if (i2c_probe((uint8_t)(0x50u + i))) {
+            map |= (uint8_t)(1u << i);
+        }
+    }
+    i2c_bus_done();
+    reply_begin(2, ST_OK);
+    usb_reply_buf[1] = map;
+    reply_commit();
+}
+
+static void cmd_i2c_cfg(uint8_t __xdata *p, uint8_t n)
+{
+    uint8_t __xdata page;
+
+    if (n < 3) {
+        reply_one(ST_PARAM);
+        return;
+    }
+    if (p[0] < 0x50 || p[0] > 0x57) {
+        reply_one(ST_PARAM);
+        return;
+    }
+    if (p[1] != 1 && p[1] != 2) {
+        reply_one(ST_PARAM);
+        return;
+    }
+    page = p[2];
+    if (page != 8 && page != 16 && page != 32 && page != 64 && page != 128) {
+        reply_one(ST_PARAM);
+        return;
+    }
+    i2c_dev = p[0];
+    i2c_addr_bytes = p[1];
+    i2c_page = page;
+    i2c_blk_bits = (n >= 4) ? p[3] : 0;
+    if (i2c_blk_bits > 3 || i2c_addr_bytes != 1) {
+        i2c_blk_bits = 0; /* only the 1-byte-address parts use block bits */
+    }
+    reply_one(ST_OK);
+}
+
+/* Device address byte for the current acc_addr (block bits included). */
+static uint8_t i2c_dev_byte(uint8_t rw)
+{
+    uint8_t a = i2c_dev;
+
+    /* The block bits are the low bits of the *7-bit address*, so they must
+     * be merged before the shift.  OR-ing them into the wire byte would
+     * hit bit 0, which is the R/W flag, not an address bit. */
+    if (i2c_addr_bytes == 1 && i2c_blk_bits) {
+        a |= (uint8_t)((acc_addr >> 8) &
+                       (uint8_t)((1u << i2c_blk_bits) - 1u));
+    }
+    return (uint8_t)((a << 1) | (rw ? 1u : 0u));
+}
+
+static uint8_t i2c_read_stream(uint32_t total)
+{
+    uint8_t __xdata * __xdata buf;
+    uint8_t __xdata n;
+    uint8_t __xdata i;
+    uint8_t __xdata st;
+    uint16_t __xdata spins;
+    uint32_t __xdata chunk;
+    uint32_t __xdata left;
+
+    st = ST_OK;
+
+    /* A 1-byte word address wraps inside its own 256-byte block, and the
+     * block is selected by the device address, so the transfer has to be
+     * split there and the address re-issued. */
+    while (total) {
+        chunk = total;
+        if (i2c_addr_bytes == 1) {
+            left = 256UL - (acc_addr & 0xFFUL);
+            if (chunk > left) {
+                chunk = left;
+            }
+        }
+
+        i2c_start();
+        if (!i2c_tx(i2c_dev_byte(0))) {
+            st = ST_ERR;
+            break;
+        }
+        if (i2c_addr_bytes == 2) {
+            if (!i2c_tx((uint8_t)(acc_addr >> 8))) {
+                st = ST_ERR;
+                break;
+            }
+        }
+        if (!i2c_tx((uint8_t)acc_addr)) {
+            st = ST_ERR;
+            break;
+        }
+
+        i2c_start(); /* repeated start for the read direction */
+        if (!i2c_tx(i2c_dev_byte(1))) {
+            st = ST_ERR;
+            break;
+        }
+
+        while (chunk) {
+            spins = 0;
+            do {
+                buf = usb_in_claim();
+                if (buf) {
+                    break;
+                }
+                usb_service();
+            } while (++spins != 0);
+            if (!buf) {
+                st = ST_TIMEOUT;
+                break;
+            }
+
+            n = chunk > MAX_PACKET_SIZE ? MAX_PACKET_SIZE : (uint8_t)chunk;
+            for (i = 0; i < n; i++) {
+                buf[i] = i2c_rx((uint8_t)((chunk - i) > 1));
+            }
+            usb_in_send(n);
+            chunk -= n;
+            total -= n;
+            acc_addr += n;
+        }
+
+        i2c_stop();
+        if (st != ST_OK) {
+            break;
+        }
+    }
+
+    if (st != ST_OK) {
+        i2c_stop();
+        /* Keep the framed reply intact: the host always expects `len`
+         * bytes before the status byte, even when the transfer failed.
+         * Sending only the status made the host read it as data and then
+         * hang waiting for the rest. */
+        while (total) {
+            spins = 0;
+            do {
+                buf = usb_in_claim();
+                if (buf) {
+                    break;
+                }
+                usb_service();
+            } while (++spins != 0);
+            if (!buf) {
+                break;
+            }
+            n = total > MAX_PACKET_SIZE ? MAX_PACKET_SIZE : (uint8_t)total;
+            for (i = 0; i < n; i++) {
+                buf[i] = 0xFF;
+            }
+            usb_in_send(n);
+            total -= n;
+        }
+    }
+    i2c_bus_done();
+    return st;
+}
+
+static uint8_t i2c_write_stream(uint32_t total)
+{
+    uint8_t __xdata n;
+    uint8_t __xdata i;
+    uint8_t __xdata st;
+    uint8_t __xdata guard;
+    uint32_t __xdata page_left;
+
+    st = ST_OK;
+    guard = 0;
+
+    /* The guard is belt-and-braces: a logic slip that fails to advance
+     * total used to wedge the main loop until the USB cable was pulled. */
+    while (total && ++guard != 0) {
+        /* 24Cxx never crosses a page boundary inside one write. */
+        page_left = (uint32_t)i2c_page - (acc_addr & (uint32_t)(i2c_page - 1));
+        if (total < page_left) {
+            page_left = total;
+        }
+
+        i2c_start();
+        if (!i2c_tx(i2c_dev_byte(0))) {
+            st = ST_ERR;
+            break;
+        }
+        if (i2c_addr_bytes == 2) {
+            if (!i2c_tx((uint8_t)(acc_addr >> 8))) {
+                st = ST_ERR;
+                break;
+            }
+        }
+        if (!i2c_tx((uint8_t)acc_addr)) {
+            st = ST_ERR;
+            break;
+        }
+
+        while (page_left) {
+            if (!out_fill()) {
+                st = ST_TIMEOUT;
+                break;
+            }
+            n = pend_len;
+            if (page_left < (uint32_t)n) {
+                n = (uint8_t)page_left;
+            }
+            for (i = 0; i < n; i++) {
+                if (!i2c_tx(stream_frame[pend_off + i])) {
+                    st = ST_ERR;
+                    break;
+                }
+            }
+            if (st != ST_OK) {
+                out_drop();
+                break;
+            }
+            out_consume(n);
+            page_left -= n;
+            total -= n;
+            acc_addr += n;
+            acc_done += n;
+        }
+
+        i2c_stop();
+        if (st != ST_OK) {
+            break;
+        }
+        /* Give the part a moment to start its internal write cycle before
+         * the first ACK poll; right after STOP it may still answer. */
+        mDelayuS(200);
+        if (!i2c_wait_ready(i2c_dev)) {
+            st = ST_BUSY;
+            break;
+        }
+    }
+
+    if (st != ST_OK) {
+        i2c_stop(); /* never leave the bus mid-transfer */
+        out_drop();
+        stream_discard_pending();
+    }
+    i2c_bus_done();
+    return st;
+}
+
+static uint8_t cmd_i2c_read(uint8_t __xdata *p, uint8_t len)
+{
+    if (len < 8) {
+        return ST_PARAM;
+    }
+    acc_addr = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+               ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    acc_total = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
+                ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
+    if (acc_total == 0) {
+        return ST_PARAM;
+    }
+    i2c_begin(i2c_dev);
+    usb_in_arm(0);
+    return i2c_read_stream(acc_total);
+}
+
+static uint8_t cmd_i2c_write(uint8_t __xdata *p, uint8_t len)
+{
+    acc_done = 0;
+    if (len < 8) {
+        return ST_PARAM;
+    }
+    acc_addr = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+               ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    acc_total = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
+                ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
+    if (acc_total == 0) {
+        return ST_PARAM;
+    }
+    i2c_begin(i2c_dev);
+    out_drop();
+    return i2c_write_stream(acc_total);
+}
+
+/*---------------------------------------------------------------*
  * Dispatcher                                                   *
  *---------------------------------------------------------------*/
 
 void proto_handle(uint8_t __xdata *frame, uint8_t n)
 {
-    uint8_t cmd, len, status;
-    uint8_t __xdata *p;
+    uint8_t __xdata cmd, len, status;
+    uint8_t __xdata * __xdata p;
 
     if (n < 2) {
         reply_one(ST_LEN);
@@ -976,11 +1275,11 @@ void proto_handle(uint8_t __xdata *frame, uint8_t n)
         break;
 
     case CMD_NOR_PROGRAM:
-        reply_done(cmd_nor_program(p, len));
+        reply_done(cmd_accel(0, p, len));
         break;
 
     case CMD_NOR_ERASE:
-        reply_done(cmd_nor_erase(p, len));
+        reply_done(cmd_accel(1, p, len));
         break;
 
     case CMD_NAND_SET_CFG:
@@ -988,11 +1287,11 @@ void proto_handle(uint8_t __xdata *frame, uint8_t n)
         break;
 
     case CMD_NAND_READ_PAGES:
-        reply_one(cmd_nand_read(p, len));
+        reply_one(cmd_accel(2, p, len));
         break;
 
     case CMD_NAND_PROGRAM_PAGES:
-        reply_done(cmd_nand_program(p, len));
+        reply_done(cmd_accel(3, p, len));
         break;
 
     case CMD_GPIO_WRITE:
@@ -1001,6 +1300,22 @@ void proto_handle(uint8_t __xdata *frame, uint8_t n)
 
     case CMD_GPIO_READ:
         cmd_gpio_read(p, len);
+        break;
+
+    case CMD_I2C_PROBE:
+        cmd_i2c_probe();
+        break;
+
+    case CMD_I2C_CFG:
+        cmd_i2c_cfg(p, len);
+        break;
+
+    case CMD_I2C_READ:
+        reply_one(cmd_i2c_read(p, len));
+        break;
+
+    case CMD_I2C_WRITE:
+        reply_done(cmd_i2c_write(p, len));
         break;
 
     default:

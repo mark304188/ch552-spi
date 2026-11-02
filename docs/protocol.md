@@ -185,6 +185,10 @@ bulk 端点的情况下确认固件版本和端点寄存器状态。上位机排
 | `0x27` | `CMD_NAND_PROGRAM_PAGES` | `[page24][npages16]` + 数据 | 4 字节 |
 | `0x30` | `CMD_GPIO_WRITE` | `[pin][value]`（0=WP, 1=HOLD） | 1 字节 |
 | `0x31` | `CMD_GPIO_READ` | `[pin]` | 2 字节 |
+| `0x50` | `CMD_I2C_PROBE` | — | 2 字节 |
+| `0x51` | `CMD_I2C_CFG` | `[dev7][addr_bytes][page][blk_bits]` | 1 字节 |
+| `0x52` | `CMD_I2C_READ` | `[addr32][len32]` | 数据 + 1 字节 |
+| `0x53` | `CMD_I2C_WRITE` | `[addr32][len32]` + 数据 | 4 字节 |
 
 ---
 
@@ -245,6 +249,7 @@ capability 位：
 | `0x0040` | 支持 `CMD_NOR_PROGRAM` / `CMD_NOR_ERASE` |
 | `0x0080` | 支持 `CMD_NAND_*` 加速命令 |
 | `0x0100` | 支持 `CMD_NOR_ERASE` |
+| `0x0200` | 支持 `CMD_I2C_*`（座子里的 24Cxx EEPROM） |
 
 ### 4.4 `CMD_SET_SPI_CFG` (0x04)
 
@@ -499,6 +504,67 @@ payload : [page24][npages16]
 
 ---
 
+### 4.14 24Cxx I2C EEPROM 命令（`0x50`–`0x53`）
+
+25 系列（SPI）和 24 系列（I2C）共用同一个 8-pin 座子。这组命令把 SPI 的
+MOSI/SCK 两个引脚临时切换成 **SDA=P1.5 / SCL=P1.7**（开漏 + CH552 内部
+上拉），地址脚 A2/A1/A0 由 **P3.2 / P1.6 / P1.4** 驱动，WP 由 **P3.4**
+驱动（写操作时拉低）。命令执行完会把引脚交还给 SPI，因此可以和 SPI
+命令任意交错，不需要额外切换命令。
+
+* 速率：软件 I²C，约 100 kHz @ 24 MHz（3.3V/12 MHz 构建约 50 kHz）。
+* 地址：`1010 A2 A1 A0`，`dev7` 的低 3 位直接驱动三个地址脚。
+* 写页：设备按 `page` 自动分页，每页写完后用 ACK 轮询等待 24Cxx 的
+  内部写周期（最长约 10 ms），不会跨页。
+
+#### `CMD_I2C_PROBE` (0x50)
+
+扫描 `0x50`–`0x57`，回包 2 字节：
+
+```
+[0] status
+[1] bitmap，bit0..bit7 对应 0x50..0x57（1 = 有 ACK）
+```
+
+#### `CMD_I2C_CFG` (0x51)
+
+```
+payload : [dev7][addr_bytes][page][blk_bits]
+回包    : 1 字节 status
+```
+
+* `dev7`：`0x50`–`0x57`，低 3 位驱动 A2/A1/A0 引脚。
+* `addr_bytes`：`1`（24C01–24C16）或 `2`（24C32 及以上）。
+* `page`：`8 / 16 / 32 / 64 / 128`，用于写入分页。
+* `blk_bits`：`0..3`，**仅 `addr_bytes=1` 时有效**。24C04/08/16 的字地址
+  只有 8 位，高位地址放在器件地址字节的低位（分别 1/2/3 位），固件会
+  按 `addr >> 8` 自动填进去；读操作也会在这些 256 字节块边界重新发起
+  传输。24C01/02 传 `0`。
+* 省略第 4 字节时按 `blk_bits=0` 处理（旧主机兼容）。
+* 默认值：`dev7=0x50, addr_bytes=2, page=32`（24C32/64）。
+
+#### `CMD_I2C_READ` (0x52)
+
+```
+payload : [addr32][len32]        小端
+回包    : len 字节数据 + 1 字节 status
+```
+
+内部用「START + 器件地址(W) + 字地址 + 重复 START + 器件地址(R)」的随机
+读时序，顺序读到结尾（I²C 读可以跨页）。
+
+#### `CMD_I2C_WRITE` (0x53)
+
+```
+payload : [addr32][len32] + 数据帧（每帧 ≤64 字节，和流式命令一样）
+回包    : 4 字节，[status][done24]
+```
+
+`done` 是已写入的字节数。主机发完命令后按 64 字节一帧推数据，然后用
+4 字节回包收尾。
+
+---
+
 ## 5. SPI 时序与限制
 
 * 硬件只支持 **mode 0** 和 **mode 3**（CPOL 可选，CPHA 固定为第一个边沿
@@ -661,3 +727,4 @@ CMD_STREAM_WRITE count=0 pre=[20, A2, A1, A0]       -> 1   # 4 KB 扇区擦除
 | 协议版本 | 变更 |
 |---|---|
 | 1.0 | 初版：PING/INFO/CAPS、SPI 配置、CS 控制、缓冲与流式传输、GPIO |
+| 1.0 (固件 1.4) | 新增 `CMD_I2C_*`：座子里的 24Cxx EEPROM 读写（能力位 `0x0200`） |

@@ -8,7 +8,7 @@
 CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出，用来
 烧录 SPI NOR / SPI NAND。性能优先，主机侧 Linux + Windows 通用。
 
-- 固件：`firmware/`，SDCC 4.x，当前版本 **1.2**
+- 固件：`firmware/`，SDCC 4.x，当前版本 **1.4**
 - 上位机：`host/`，纯 pyusb + 标准库
 - 许可：AGPL-3.0（`LICENSE`）
 
@@ -35,8 +35,10 @@ CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出�
    0x00C0 ep2_buf[128]  0x0140 usb_reply_buf[192]
    0x0200 ...           编译器 xdata（512 B）
    ```
-6. **iRAM 只剩栈（约 113 B）**。新的循环状态放 `__xdata`；SDCC 默认把
-   非重入函数的局部变量静态分配在 iRAM，容易撑爆 DSEG。
+6. **iRAM 已经排满（DSEG ~82 B / 128）**。新函数一律不要用普通局部变量
+   （SDCC 会静态分配到 DSEG 并让链接失败 `Could not get N consecutive
+   bytes`），改用 `__xdata` 局部或文件级 `__xdata` 静态变量，栈保持 ≥90 B。
+   热路径上的小计数器（`stream_read` 的 `n`/`spins`）可以留在 DSEG。
 7. **`__asm` 只能写成「C 框架 + 汇编循环体」**。整个函数都是 `__asm`
    时 SDCC 不生成调用约定序言，调用双方对寄存器存活的理解不一致，
    实测任何此类版本都会写坏数据（`spi_write` 排查记录）。汇编块里
@@ -82,12 +84,15 @@ python3 host/nand_speedtest.py --id-only
 python3 host/nand_speedtest.py --blocks 4 --div 2 -y
 python3 host/nand_speedtest.py --blocks 4 --div 2 --ecc ondie -y
 python3 host/nand_speedtest.py --blocks 4 --div 2 --ecc host -y
+python3 host/eeprom24.py --detect                        # 24Cxx 自动识别
+python3 host/eeprom24.py --chip 24c04 --size 512 --write dump.bin -y
+python3 host/eeprom24.py --chip 24c04 --size 512 --verify dump.bin
 ```
 
 注意：host 里 `FSYS_MHZ` 写死 24，3.3V 固件下打印的 SCK 是实际值的 2 倍；
 `--div 2` 在 12 MHz 主频下实际是 6 MHz。
 
-### 基线（W25Q32 / DS35M1GA，12 MHz SPI，校验通过，固件 1.3+ 流水线版）
+### 基线（W25Q32 / DS35M1GA，12 MHz SPI，校验通过，固件 1.4+）
 
 | | 写入 | 读取 |
 |---|---|---|
@@ -110,14 +115,20 @@ firmware/src/main.c          初始化 + 主循环 + ISR 向量声明
 firmware/src/usb.c           描述符、EP0、ISR、双缓冲、EP0 状态查询
 firmware/src/protocol.c      命令分发、流式传输、NOR/NAND 加速命令
 firmware/src/spi.c           SPI0 主机驱动（性能关键路径）
+firmware/src/i2c.c           软件 I2C（24Cxx，复用 SPI 引脚）
 host/nor_id.py               ID 探测 + 状态查询 + Bridge 类
 host/speedtest.py            NOR 测速（--engine host|fw）
 host/nand_speedtest.py       NAND 测速（--ecc none|ondie|host）
+host/eeprom24.py             24Cxx EEPROM 读写/校验（--chip 24c256 等）
 host/bch.py                  BCH-4（512B/7B）参考实现
 ```
 
 默认引脚：CS=P1.4、MOSI=P1.5、MISO=P1.6、SCK=P1.7、/WP=P3.2、
 /HOLD=P3.4。1.8V NAND 必须电平转换。
+
+24 系列 EEPROM 用同一个 8-pin 座子：SDA=P1.5、SCL=P1.7（开漏 + 内部上拉，
+板上无外部上拉），A0=P1.4、A1=P1.6、A2=P3.2，WP=P3.4（写时拉低）。
+`CMD_I2C_*` 执行完会把引脚交还 SPI，两种芯片可以混插，靠 ID 探测区分。
 
 ## 协议速查
 
@@ -131,7 +142,11 @@ host/bch.py                  BCH-4（512B/7B）参考实现
 | `0x25` | `CMD_NAND_SET_CFG` `[page16][oob16][flags]` |
 | `0x26` | `CMD_NAND_READ_PAGES` `[page24][npages16]` → 数据 + status |
 | `0x27` | `CMD_NAND_PROGRAM_PAGES` `[page24][npages16]` + 数据 → done 页数 |
-| `0x42`（EP0） | 厂商状态查询，32 字节，bulk 挂了也能诊断 |
+| `0x50` | `CMD_I2C_PROBE` → `[status][bitmap]`（0x50..0x57） |
+| `0x51` | `CMD_I2C_CFG` `[dev7][addr_bytes][page][blk_bits]` |
+| `0x52` | `CMD_I2C_READ` `[addr32][len32]` → 数据 + status |
+| `0x53` | `CMD_I2C_WRITE` `[addr32][len32]` + 数据 → `[status][done24]` |
+| `0x42`（EP0） | 厂商状态查询，32 字节（DIAG 构建 64 字节），bulk 挂了也能诊断 |
 
 完整定义见 `docs/protocol.md`。
 
@@ -157,6 +172,8 @@ bulk 没反应时先跑 `nor_id.py --status`：
 - 坏块替换策略（目前只检测并跳过）
 - 4 字节地址 NOR（>128 Mb）
 - NAND x2/x4（CH552 SPI 只有单线）
+- 24Cxx：24C32 及以上（2 字节字地址）、24C08/24C16 的块地址分支只有代码
+  层面实现，实测只覆盖到 24C04（A0–A2 由 MCU 驱动，探测时所有地址都会 ACK）
 - 长时间擦写稳定性、断电恢复
 
 ## 提交习惯

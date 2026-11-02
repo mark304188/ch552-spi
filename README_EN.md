@@ -31,6 +31,9 @@ WinUSB. The wire protocol is documented in [`docs/protocol.md`](docs/protocol.md
   matching NOR/NAND multi-phase sequences (write enable -> page program ->
   poll status).
 * Driver-free on Linux (libusb/usbfs); WinUSB on Windows (see below).
+* **The same 8-pin socket also takes 24Cxx I2C EEPROMs**: MOSI/SCK are
+  borrowed as SDA/SCL (open drain + internal pull-up), A0-A2 are driven from
+  P1.4/P1.6/P3.2 and WP from P3.4 - no board change.
 * Firmware upgrades require the BOOT pin; there is no software jump into the
   WCH bootloader in 1.3 and later (the old command was unreliable).
 
@@ -46,6 +49,7 @@ WinUSB. The wire protocol is documented in [`docs/protocol.md`](docs/protocol.md
 │   ├── protocol.md             host interface specification
 │   └── hardware.md             pins, wiring, power
 └── host/
+    ├── eeprom24.py             24Cxx I2C EEPROM read/write/verify
     ├── nor_id.py               minimal JEDEC ID probe
     ├── README.md               tool usage and reusable Bridge class
     └── 99-ch552-spi.rules      udev rule (no root needed)
@@ -157,6 +161,22 @@ python3 host/nor_id.py            # 6 MHz
 python3 host/nor_id.py --div 8    # 3 MHz, safer on long wires
 ```
 
+### 24Cxx I2C EEPROM
+
+The same socket takes 24-series parts; the firmware borrows the SPI pins as
+SDA/SCL (see Features). No board change is needed.
+
+```bash
+python3 host/eeprom24.py --probe                    # scan 0x50..0x57
+python3 host/eeprom24.py --chip 24c256 --read dump.bin
+python3 host/eeprom24.py --chip 24c256 --verify dump.bin
+```
+
+`--chip` selects capacity, word-address width (1 byte for 24C01-16, 2 bytes
+for 24C32 and up) and the write page size. Speeds are low (~50 kHz software
+I2C on the internal pull-up) and each byte costs a ~5 ms internal write
+cycle, so writing a whole 32 KiB part takes tens of seconds.
+
 ### Writing your own host
 
 Frames are `[cmd][len][payload]` out, `[status][data]` back. Minimal exchange:
@@ -244,7 +264,7 @@ long-term stability.
 
 ## Version
 
-* Firmware 1.3 / protocol 1.0
+* Firmware 1.4 / protocol 1.0
 * Target: CH552 (CH554 compatible, but USB host mode is not used)
 
 ## References
