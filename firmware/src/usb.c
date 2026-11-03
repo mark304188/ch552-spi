@@ -338,7 +338,7 @@ static void ep0_fill_status(void)
 {
     uint8_t i;
 
-    for (i = 0; i < VENDOR_STATUS_LEN; i++) {
+    for (i = 0; i < VENDOR_STATUS_MAX; i++) {
         ep0_buf[i] = 0;
     }
     ep0_buf[0] = 'C';
@@ -386,6 +386,18 @@ static void ep0_fill_status(void)
     ep0_buf[53] = (uint8_t)(LAT_TICKS_KHZ >> 8);
     ep0_buf[54] = 1; /* latency layout version */
 #endif
+
+    /* 40-bit factory ID in code space 0x3FFA..0x3FFF (0x3FFB is reserved):
+     * 3FFA = MSB, then 3FFC/3FFD low word, 3FFE/3FFF high word. */
+    {
+        __code uint8_t *uid = (__code uint8_t *)0x3FFA;
+
+        ep0_buf[VENDOR_UID_OFF + 0] = uid[0];
+        ep0_buf[VENDOR_UID_OFF + 1] = uid[2];
+        ep0_buf[VENDOR_UID_OFF + 2] = uid[3];
+        ep0_buf[VENDOR_UID_OFF + 3] = uid[4];
+        ep0_buf[VENDOR_UID_OFF + 4] = uid[5];
+    }
     ep0_buf[16] = ep3_frame_len;
     ep0_buf[17] = reply_len;
     ep0_buf[18] = reply_off;
@@ -447,7 +459,9 @@ static void ep0_setup(void)
             goto stall;
         }
         ep0_fill_status();
-        len = VENDOR_STATUS_LEN;
+        /* Up to the buffer size: an old host still asks for 32 and gets
+         * exactly the same 32 bytes as before. */
+        len = VENDOR_STATUS_MAX;
         /* Clamp to what the host asked for; otherwise the reply would
          * carry whatever is left in ep0_buf from the previous descriptor
          * transfer. */

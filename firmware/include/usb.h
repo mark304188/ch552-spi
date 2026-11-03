@@ -26,11 +26,16 @@
 /* The released layout is 32 bytes.  A `make DEBUG=1` build appends the
  * timer-based latency counters (see protocol.c) and reports 64 bytes, so
  * the status request length tells the host which build it is talking to. */
-#if DIAG_LATENCY
-#define VENDOR_STATUS_LEN 64
-#else
+/* Reply sizes for the vendor status request.  The released layout is 32
+ * bytes and stays byte-identical; a host may ask for up to 64 to also get
+ * the latency counters (DIAG build) and the chip unique ID. */
 #define VENDOR_STATUS_LEN 32
-#endif
+#define VENDOR_STATUS_MAX 64
+
+/* 40-bit factory unique ID, at the end of the 64-byte form so the 32-byte
+ * reply is untouched.  Same offset in both build flavours. */
+#define VENDOR_UID_OFF 55
+#define VENDOR_UID_LEN 5
 
 #define MAX_PACKET_SIZE 64
 

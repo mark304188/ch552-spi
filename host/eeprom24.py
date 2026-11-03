@@ -28,7 +28,7 @@ import usb.core
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from nor_id import BACKEND, Bridge, PID, VID  # noqa: E402
+from nor_id import BACKEND, Bridge, PID, VID, find_device  # noqa: E402
 
 try:
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -66,15 +66,6 @@ CHIPS = {
 def u32(v):
     return bytes([v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF,
                   (v >> 24) & 0xFF])
-
-
-def find_device():
-    dev = usb.core.find(idVendor=VID, idProduct=PID, backend=BACKEND)
-    if dev is None:
-        sys.exit("未找到设备 %04X:%04X\n"
-                 "  Linux  : 检查 udev 规则，或用 sudo 运行\n"
-                 "  Windows: 用 Zadig 把接口 0 bind 到 WinUSB" % (VID, PID))
-    return dev
 
 
 # 每个候选都用「块位全为 1」的地址，这样小容量芯片的器件地址必然对不上，
@@ -169,12 +160,14 @@ def main():
     ap.add_argument("--read", metavar="FILE", help="读出到文件")
     ap.add_argument("--write", metavar="FILE", help="从文件写入")
     ap.add_argument("--verify", metavar="FILE", help="与文件比对")
+    ap.add_argument("--serial",
+                    help="按芯片唯一 ID 选择设备（10 位十六进制）")
     ap.add_argument("-y", "--yes", action="store_true", help="跳过确认")
     ap.add_argument("-v", "--verbose", action="store_true",
                     help="打印原始 USB 帧")
     args = ap.parse_args()
 
-    br = Bridge(find_device(), args.verbose)
+    br = Bridge(find_device(args.serial), args.verbose)
     cap_v = br.vendor_status()
     if cap_v:
         print("桥       : 固件 v%d.%d" % (cap_v[4], cap_v[5]))

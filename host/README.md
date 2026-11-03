@@ -107,6 +107,25 @@ python host\speedtest.py --size 4K -y
 注意：Windows 下每次 bulk 往返的延迟通常比 Linux 高，`speedtest.py` 的
 写入数字会受它影响；`--div` 对读吞吐的影响仍然成立。
 
+## 多设备：`--list` / `--serial`
+
+同一个 VID:PID 可以同时插多块桥。每颗 CH552 有出厂唯一 ID，固件把它放在
+EP0 状态回包的 55..59 字节（旧固件只有 32 字节，读不到）：
+
+```bash
+python3 host/nor_id.py --list
+# 1-2.3      bus=1 addr=27  uid=3f8a1c22b4
+# 1-2.4      bus=1 addr=29  uid=91c4e70a55
+
+python3 host/speedtest.py --serial 3f8a1c22b4 --size 64K -y
+python3 host/nand_speedtest.py --serial 3f8a1c22b4 -y
+python3 host/eeprom24.py --serial 3f8a1c22b4 --detect
+```
+
+- 不带 `--serial` 时行为与以前完全一样：用枚举到的第一块。
+- 唯一 ID 是芯片属性，换 USB 口也不会变；`bus/addr` 只在本次上电周期内有效。
+- 选不到 ID 时会直接报错并提示用 `--list`，不会偷偷用别的板子。
+
 ## `speedtest.py` — 擦除 / 写入 / 读回速度测试
 
 一条命令跑完「擦除 → 逐页编程 → 读回校验」，每个阶段单独计时。默认走

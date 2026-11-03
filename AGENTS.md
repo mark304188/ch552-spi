@@ -8,7 +8,7 @@
 CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出，用来
 烧录 SPI NOR / SPI NAND。性能优先，主机侧 Linux + Windows 通用。
 
-- 固件：`firmware/`，SDCC 4.x，当前版本 **1.4**
+- 固件：`firmware/`，SDCC 4.x，当前版本 **1.5**
 - 上位机：`host/`，纯 pyusb + 标准库
 - 许可：AGPL-3.0（`LICENSE`）
 
@@ -87,6 +87,8 @@ python3 host/nand_speedtest.py --blocks 4 --div 2 --ecc host -y
 python3 host/eeprom24.py --detect                        # 24Cxx 自动识别
 python3 host/eeprom24.py --chip 24c04 --size 512 --write dump.bin -y
 python3 host/eeprom24.py --chip 24c04 --size 512 --verify dump.bin
+python3 host/nor_id.py --list                            # 端口 + 芯片唯一 ID
+python3 host/speedtest.py --serial 3f8a1c22b4 -y         # 多设备时选板子
 ```
 
 注意：host 里 `FSYS_MHZ` 写死 24，3.3V 固件下打印的 SCK 是实际值的 2 倍；
@@ -146,7 +148,7 @@ host/bch.py                  BCH-4（512B/7B）参考实现
 | `0x51` | `CMD_I2C_CFG` `[dev7][addr_bytes][page][blk_bits]` |
 | `0x52` | `CMD_I2C_READ` `[addr32][len32]` → 数据 + status |
 | `0x53` | `CMD_I2C_WRITE` `[addr32][len32]` + 数据 → `[status][done24]` |
-| `0x42`（EP0） | 厂商状态查询，32 字节（DIAG 构建 64 字节），bulk 挂了也能诊断 |
+| `0x42`（EP0） | 厂商状态查询，32 字节；最多可要 64 字节，55..59 是芯片唯一 ID |
 
 完整定义见 `docs/protocol.md`。
 

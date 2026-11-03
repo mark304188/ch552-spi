@@ -31,6 +31,9 @@ WinUSB. The wire protocol is documented in [`docs/protocol.md`](docs/protocol.md
   matching NOR/NAND multi-phase sequences (write enable -> page program ->
   poll status).
 * Driver-free on Linux (libusb/usbfs); WinUSB on Windows (see below).
+* **Multiple bridges are distinguishable**: each CH552's factory unique ID is
+  exposed in the EP0 status reply, `--list` shows every bridge and `--serial`
+  picks one; the default (no flag) behaves exactly as before.
 * **The same 8-pin socket also takes 24Cxx I2C EEPROMs**: MOSI/SCK are
   borrowed as SDA/SCL (open drain + internal pull-up), A0-A2 are driven from
   P1.4/P1.6/P3.2 and WP from P3.4 - no board change.
@@ -264,7 +267,7 @@ long-term stability.
 
 ## Version
 
-* Firmware 1.4 / protocol 1.0
+* Firmware 1.5 / protocol 1.0
 * Target: CH552 (CH554 compatible, but USB host mode is not used)
 
 ## References

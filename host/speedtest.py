@@ -26,7 +26,7 @@ import usb.core
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from nor_id import BACKEND, Bridge, FSYS_MHZ, VID, PID  # noqa: E402
+from nor_id import BACKEND, Bridge, FSYS_MHZ, VID, PID, find_device  # noqa: E402
 
 # 中文输出在 Windows 重定向时也需要 UTF-8（nor_id 已处理 stdout，
 # 这里保证 stderr 一致）。
@@ -332,16 +332,6 @@ def compare(written, read_back):
 
 # ------------------------------------------------------------------ 入口
 
-def find_device():
-    dev = usb.core.find(idVendor=VID, idProduct=PID, backend=BACKEND)
-    if dev is None:
-        sys.exit("未找到设备 %04X:%04X\n"
-                 "  Linux  : 检查 udev 规则，或用 sudo 运行\n"
-                 "  Windows: 用 Zadig 把接口 0 绑定到 WinUSB\n"
-                 "  硬件   : 确认 USB 已连接且固件已烧录" % (VID, PID))
-    return dev
-
-
 def confirm(args, addr, size):
     if args.yes:
         return
@@ -384,6 +374,8 @@ def main():
     ap.add_argument("-y", "--yes", action="store_true", help="跳过确认")
     ap.add_argument("--diag-latency", action="store_true",
                     help="读取延迟诊断（需要 make DIAG_LATENCY=1 的固件）")
+    ap.add_argument("--serial",
+                    help="按芯片唯一 ID 选择设备（10 位十六进制）")
     ap.add_argument("-v", "--verbose", action="store_true",
                     help="打印每条命令的原始帧")
     args = ap.parse_args()
@@ -400,7 +392,7 @@ def main():
     if not args.no_write and size % PAGE:
         sys.exit("--size 必须是 256 字节的整数倍")
 
-    dev = find_device()
+    dev = find_device(args.serial)
     try:
         br = Bridge(dev, args.verbose)
     except (usb.core.USBError, RuntimeError) as exc:

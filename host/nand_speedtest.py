@@ -26,7 +26,7 @@ import usb.core
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bch  # noqa: E402
-from nor_id import BACKEND, Bridge, FSYS_MHZ, VID, PID  # noqa: E402
+from nor_id import BACKEND, Bridge, FSYS_MHZ, VID, PID, find_device  # noqa: E402
 from speedtest import (  # noqa: E402
     DATA_CHUNK, EP_IN, EP_OUT, ST_OK, TIMEOUT_MS, human, rate,
     stream_read, stream_write, u24,
@@ -264,13 +264,6 @@ def compare(written, read_back, main_only=True):
 
 # ------------------------------------------------------------------ 入口
 
-def find_device():
-    dev = usb.core.find(idVendor=VID, idProduct=PID, backend=BACKEND)
-    if dev is None:
-        sys.exit("未找到设备 %04X:%04X" % (VID, PID))
-    return dev
-
-
 def main():
     ap = argparse.ArgumentParser(
         description="DS35M1GA SPI NAND ID 探测与读写测速（无 ECC）",
@@ -288,6 +281,8 @@ def main():
     ap.add_argument("--id-only", action="store_true", help="只探测 ID/状态")
     ap.add_argument("--no-erase", action="store_true",
                     help="跳过擦除（块已擦除时）")
+    ap.add_argument("--serial",
+                    help="按芯片唯一 ID 选择设备（10 位十六进制）")
     ap.add_argument("-y", "--yes", action="store_true", help="跳过确认")
     args = ap.parse_args()
 
@@ -296,7 +291,7 @@ def main():
     if args.blocks <= 0 or args.block < 0 or args.block >= 1024:
         sys.exit("--block/--blocks 超出范围")
 
-    br = Bridge(find_device())
+    br = Bridge(find_device(args.serial))
     st = br.vendor_status()
     if st is not None:
         print("桥       : 固件 v%d.%d, 协议 v%d" % (st[4], st[5], st[3]))

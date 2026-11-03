@@ -101,6 +101,71 @@ MANUFACTURERS = {
 }
 
 
+VENDOR_STATUS_MAX = 64
+UID_OFF = 55
+UID_LEN = 5
+
+
+def read_uid(dev):
+    """读 40 位芯片唯一 ID（EP0 状态 55..59）。走控制端点，不占用接口。"""
+    try:
+        raw = dev.ctrl_transfer(0xC0, VENDOR_REQ_STATUS, 0, 0,
+                                VENDOR_STATUS_MAX, TIMEOUT_MS)
+    except usb.core.USBError:
+        return None
+    raw = bytes(raw)
+    if len(raw) < UID_OFF + UID_LEN or raw[:3] != b"CSP":
+        return None
+    return raw[UID_OFF:UID_OFF + UID_LEN].hex()
+
+
+def list_devices():
+    return list(usb.core.find(find_all=True, idVendor=VID, idProduct=PID,
+                              backend=BACKEND))
+
+
+def port_path(dev):
+    """Linux 上是物理端口路径（1-2.3），其它平台退回 bus:addr。"""
+    try:
+        nums = list(dev.port_numbers)
+    except Exception:
+        nums = []
+    if nums:
+        return "%d-%s" % (dev.bus, ".".join(str(n) for n in nums))
+    return "%d:%d" % (dev.bus, dev.address)
+
+
+def find_device(serial=None):
+    """按芯片唯一 ID（或默认第一块）选设备。"""
+    devs = list_devices()
+    if not devs:
+        if usb.core.find(idVendor=BOOT_VID, idProduct=BOOT_PID,
+                         backend=BACKEND) is not None:
+            sys.exit("找到的是 WCH bootloader（0x4348:0x55E0），"
+                     "说明设备还没运行本固件。")
+        sys.exit("未找到设备 %04X:%04X\n"
+                 "  Linux  : 检查 udev 规则，或用 sudo 运行\n"
+                 "  Windows: 用 Zadig 把接口 0 绑定到 WinUSB\n"
+                 "  硬件   : 确认 USB 已连接且固件已烧录" % (VID, PID))
+    if serial is None:
+        return devs[0]
+    want = serial.lower().replace(":", "").replace("-", "")
+    for d in devs:
+        uid = read_uid(d)
+        if uid and uid.lower() == want:
+            return d
+    sys.exit("没有唯一 ID 为 %s 的设备；用 --list 查看已连接的桥" % serial)
+
+
+def list_bridges():
+    devs = list_devices()
+    for d in devs:
+        uid = read_uid(d) or "（固件 < 1.5）"
+        print("%-10s bus=%d addr=%d  uid=%s"
+              % (port_path(d), d.bus, d.address, uid))
+    return devs
+
+
 class Bridge:
     """USB-SPI 桥的最小客户端：组帧、收发、读 JEDEC ID。"""
 
@@ -312,7 +377,16 @@ def main():
                     help="只读固件状态（EP0），不做 SPI 操作")
     ap.add_argument("--diag-latency", action="store_true",
                     help="读取延迟诊断（需要 make DIAG_LATENCY=1 的固件）")
+    ap.add_argument("--list", action="store_true",
+                    help="列出所有已连接的桥（端口 + 芯片唯一 ID）")
+    ap.add_argument("--serial",
+                    help="按芯片唯一 ID 选择设备（10 位十六进制）")
     args = ap.parse_args()
+
+    if args.list:
+        if not list_bridges():
+            sys.exit("没有找到任何 %04X:%04X 设备" % (VID, PID))
+        return 0
 
     global VENDOR_STATUS_LEN
     if args.diag_latency:
@@ -321,16 +395,7 @@ def main():
     if args.div < 2:
         sys.exit("--div 最小为 2（SCK = Fsys/2）")
 
-    dev = usb.core.find(idVendor=VID, idProduct=PID, backend=BACKEND)
-    if dev is None:
-        if usb.core.find(idVendor=BOOT_VID, idProduct=BOOT_PID,
-                         backend=BACKEND) is not None:
-            sys.exit("找到的是 WCH bootloader（0x4348:0x55E0），"
-                     "说明设备还没运行本固件。")
-        sys.exit("未找到设备 %04X:%04X\n"
-                 "  Linux  : 检查 udev 规则，或用 sudo 运行\n"
-                 "  Windows: 用 Zadig 把接口 0 绑定到 WinUSB\n"
-                 "  硬件   : 确认 USB 已连接且固件已烧录" % (VID, PID))
+    dev = find_device(args.serial)
 
     try:
         br = Bridge(dev, args.verbose)
