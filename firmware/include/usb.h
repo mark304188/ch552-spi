@@ -56,12 +56,24 @@ extern volatile __xdata uint16_t dbg_wr_pkts;
 #define CFG_TOTAL_LEN 0x20
 
 /* Size of the reply staging area in xRAM.  A single command reply never
- * exceeds 129 bytes (128 readback + status), so 192 is comfortable.
+ * exceeds 129 bytes (128 readback + status), so 192 is comfortable.  The
+ * CDC build gives 16 bytes of it to the notification endpoint (EP1),
+ * which sits at 0x01F0.
  *
  * Defined in usb.c with an absolute address, so it is declared there and
  * not here: SDCC rejects an extern declaration that is followed by an
  * __at() definition inside the same translation unit. */
+#if USB_CDC
+#define REPLY_BUF_SIZE 176
+#else
 #define REPLY_BUF_SIZE 192
+#endif
+
+/* CDC-ACM personality (only with `make CDC=1`). */
+#if USB_CDC
+#define EP_NOTIFY_ADDR 0x81
+#define EP_NOTIFY_SIZE 16
+#endif
 
 void usb_in_arm(uint8_t len);         /* reply of len bytes follows  */
 void usb_in_prime(void);              /* send the first chunk       */

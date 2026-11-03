@@ -58,6 +58,17 @@ C_FILES := \
 	$(SRC_DIR)/i2c.c \
 	$(SRC_DIR)/debug.c
 
+# Optional USB CDC-ACM serial personality: `make CDC=1` adds a second USB
+# mode selected at boot by P3.3 (low = serial on P1.6/P1.7, high = bridge).
+# The default build is SPI-only and does not compile any of it.
+ifdef CDC
+CFLAGS_CDC := -DUSB_CDC=1
+C_FILES += $(SRC_DIR)/cdc.c
+$(info Build: USB CDC serial mode enabled (P3.3 low = CDC, high = bridge))
+else
+CFLAGS_CDC :=
+endif
+
 INCLUDES := -I$(INC_DIR)
 
 CFLAGS := \
@@ -66,7 +77,8 @@ CFLAGS := \
 	--code-size $(CODE_SIZE) \
 	-DFREQ_SYS=$(FREQ_SYS) \
 	$(INCLUDES) \
-	--std-sdcc11 --opt-code-speed
+	--std-sdcc11 --opt-code-speed \
+	$(CFLAGS_CDC)
 
 # 32MHz is out of spec for the CH552 (marked "Reserved, disabled" since
 # datasheet V1.1) and does not improve throughput.  Kept as an explicit

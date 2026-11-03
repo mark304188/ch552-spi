@@ -33,6 +33,9 @@
 #include "ch554_usb.h"
 #include "usb.h"
 #include "protocol.h"
+#if USB_CDC
+#include "cdc.h"
+#endif
 
 /*---------------------------------------------------------------*
  * Buffers                                                      *
@@ -94,6 +97,88 @@ __code uint8_t prod_desc[] = {
     'c', 0, 'h', 0, '5', 0, '5', 0, '2', 0, '-', 0, 's', 0, 'p', 0, 'i', 0
 };
 __code uint8_t seri_desc[] = {0x0A, 0x03, '0', 0, '0', 0, '0', 0, '1', 0};
+
+#if USB_CDC
+/*---------------------------------------------------------------*
+ * CDC-ACM personality (make CDC=1)                             *
+ *                                                              *
+ * A separate PID is essential on Windows: one driver binding   *
+ * per VID:PID, and the bridge needs WinUSB while the serial    *
+ * port needs the built-in usbser.sys.                          *
+ *---------------------------------------------------------------*/
+
+uint8_t usb_cdc_mode;      /* set by cdc_main() before usb_init() */
+static __idata uint8_t ep0_cdc_pending;
+
+/* EP0 diagnostics: which request the host sent last, and how often we
+ * stalled one.  Reported in the vendor status at 60..63 so a slow or
+ * looping enumeration can be diagnosed without a bus analyser. */
+static __xdata uint8_t ep0_last_req;
+static __xdata uint8_t ep0_last_type;
+static __xdata uint8_t ep0_stalls;
+static __xdata uint8_t ep0_setups;
+static __xdata uint8_t ep0_outs;
+static __xdata uint8_t ep0_ins;
+static __xdata uint8_t ep0_last_outlen;
+
+__code uint8_t dev_desc_cdc[] = {
+    0x12, 0x01,     /* bLength, bDescriptorType               */
+    0x00, 0x02,     /* bcdUSB 2.00                            */
+    0x02,           /* bDeviceClass: CDC                      */
+    0x00,           /* bDeviceSubClass                        */
+    0x00,           /* bDeviceProtocol                        */
+    EP0_SIZE,       /* bMaxPacketSize0                        */
+    0x86, 0x1A,     /* idVendor  (WCH)                        */
+    0x08, 0x55,     /* idProduct: 0x5508                      */
+    0x00, 0x01,     /* bcdDevice 1.00                         */
+    0x01,           /* iManufacturer                          */
+    0x02,           /* iProduct                               */
+    0x03,           /* iSerialNumber                          */
+    0x01            /* bNumConfigurations                     */
+};
+
+__code uint8_t cfg_desc_cdc[] = {
+    /* configuration: 67 bytes, two interfaces */
+    0x09, 0x02, 0x43, 0x00, 0x02, 0x01, 0x00, 0x80, 0x32,
+
+    /* interface 0: CDC communication, class 02/02/01 */
+    0x09, 0x04, 0x00, 0x00, 0x01, 0x02, 0x02, 0x01, 0x00,
+    /* header functional descriptor */
+    0x05, 0x24, 0x00, 0x10, 0x01,
+    /* call management: none, data interface 1 */
+    0x05, 0x24, 0x01, 0x00, 0x01,
+    /* ACM: Set_Line_Coding / Get_Line_Coding */
+    0x04, 0x24, 0x02, 0x02,
+    /* union: control interface 0, data interface 1 */
+    0x05, 0x24, 0x06, 0x00, 0x01,
+    /* EP1 IN, interrupt, 16 bytes, 1 ms */
+    0x07, 0x05, EP_NOTIFY_ADDR, 0x03, EP_NOTIFY_SIZE, 0x00, 0x01,
+
+    /* interface 1: CDC data, class 0A */
+    0x09, 0x04, 0x01, 0x00, 0x02, 0x0A, 0x00, 0x00, 0x00,
+    /* EP2 IN, bulk, 64 bytes */
+    0x07, 0x05, EP_IN_ADDR, 0x02, MAX_PACKET_SIZE, 0x00, 0x00,
+    /* EP3 OUT, bulk, 64 bytes */
+    0x07, 0x05, EP_OUT_ADDR, 0x02, MAX_PACKET_SIZE, 0x00, 0x00
+};
+
+__code uint8_t prod_desc_cdc[] = {
+    0x1A, 0x03,
+    'c', 0, 'h', 0, '5', 0, '5', 0, '2', 0, '-', 0,
+    's', 0, 'e', 0, 'r', 0, 'i', 0, 'a', 0, 'l', 0
+};
+
+/* Notification endpoint buffer, carved out of the reply staging area. */
+uint8_t __xdata __at(0x01F0) ep1_buf[EP_NOTIFY_SIZE];
+
+/* Line coding reported to the host, updated by SET_LINE_CODING. */
+static __xdata uint8_t cdc_line_coding[7] = {
+    0x00, 0xC2, 0x01, 0x00, /* 115200 baud, little endian */
+    0x00,                   /* one stop bit               */
+    0x00,                   /* no parity                  */
+    0x08                    /* eight data bits            */
+};
+#endif
 
 /*---------------------------------------------------------------*
  * State                                                        *
@@ -398,6 +483,19 @@ static void ep0_fill_status(void)
         ep0_buf[VENDOR_UID_OFF + 3] = uid[4];
         ep0_buf[VENDOR_UID_OFF + 4] = uid[5];
     }
+
+#if USB_CDC
+    if (usb_cdc_mode) {
+        ep0_buf[60] = ep0_last_req;
+        ep0_buf[61] = ep0_last_type;
+        ep0_buf[62] = ep0_stalls;
+        ep0_buf[63] = ep0_setups;
+        ep0_buf[32] = RESET_KEEP;      /* last breadcrumb          */
+        ep0_buf[29] = ep0_outs;        /* EP0 OUT data stages      */
+        ep0_buf[30] = ep0_ins;         /* EP0 IN completions       */
+        ep0_buf[31] = ep0_last_outlen; /* USB_RX_LEN of last OUT   */
+    }
+#endif
     ep0_buf[16] = ep3_frame_len;
     ep0_buf[17] = reply_len;
     ep0_buf[18] = reply_off;
@@ -447,12 +545,47 @@ static void ep0_setup(void)
     }
 
     ep0_req = UsbSetupBuf->bRequest;
+
+#if USB_CDC
+    ep0_setups++;
+    if (ep0_req != VENDOR_REQ_STATUS) {
+        ep0_last_type = UsbSetupBuf->bRequestType;
+        ep0_last_req = ep0_req;
+    }
+#endif
     /* wLength is 16 bit.  A request larger than 255 is treated as "as
      * much as the descriptor holds", which is what every host does when
      * it asks for a descriptor of unknown size. */
     ep0_rem = UsbSetupBuf->wLengthH ? 0xFF : UsbSetupBuf->wLengthL;
     req = UsbSetupBuf->bRequest;
     len = 0;
+
+#if USB_CDC
+    if (usb_cdc_mode &&
+        (UsbSetupBuf->bRequestType & USB_REQ_TYP_MASK) == USB_REQ_TYP_CLASS) {
+        switch (req) {
+        case 0x20: /* SET_LINE_CODING: 7-byte OUT data stage follows */
+            ep0_cdc_pending = 1;
+            len = 0;
+            RESET_KEEP = 0x21; /* breadcrumb: survives a reset */
+            break;
+        case 0x21: /* GET_LINE_CODING */
+            for (len = 0; len < 7; len++) {
+                ep0_buf[len] = cdc_line_coding[len];
+            }
+            len = ep0_rem >= 7 ? 7 : ep0_rem;
+            break;
+        case 0x22: /* SET_CONTROL_LINE_STATE: no data stage */
+            len = 0;
+            break;
+        default:
+            goto stall;
+        }
+        UEP0_T_LEN = len;
+        UEP0_CTRL = bUEP_R_TOG | bUEP_T_TOG | UEP_R_RES_ACK | UEP_T_RES_ACK;
+        return;
+    }
+#endif
 
     if ((UsbSetupBuf->bRequestType & USB_REQ_TYP_MASK) == USB_REQ_TYP_VENDOR) {
         if (req != VENDOR_REQ_STATUS) {
@@ -481,6 +614,16 @@ static void ep0_setup(void)
     switch (req) {
     case USB_GET_DESCRIPTOR:
         switch (UsbSetupBuf->wValueH) {
+#if USB_CDC
+        case 0x01:
+            ep0_rom_src = usb_cdc_mode ? dev_desc_cdc : dev_desc;
+            len = usb_cdc_mode ? sizeof(dev_desc_cdc) : sizeof(dev_desc);
+            break;
+        case 0x02:
+            ep0_rom_src = usb_cdc_mode ? cfg_desc_cdc : cfg_desc;
+            len = usb_cdc_mode ? sizeof(cfg_desc_cdc) : sizeof(cfg_desc);
+            break;
+#else
         case 0x01:
             ep0_rom_src = dev_desc;
             len = sizeof(dev_desc);
@@ -489,6 +632,7 @@ static void ep0_setup(void)
             ep0_rom_src = cfg_desc;
             len = sizeof(cfg_desc);
             break;
+#endif
         case 0x03:
             switch (UsbSetupBuf->wValueL) {
             case 0x00:
@@ -500,8 +644,14 @@ static void ep0_setup(void)
                 len = sizeof(manu_desc);
                 break;
             case 0x02:
+#if USB_CDC
+                ep0_rom_src = usb_cdc_mode ? prod_desc_cdc : prod_desc;
+                len = usb_cdc_mode ? sizeof(prod_desc_cdc)
+                                   : sizeof(prod_desc);
+#else
                 ep0_rom_src = prod_desc;
                 len = sizeof(prod_desc);
+#endif
                 break;
             default:
                 ep0_rom_src = seri_desc;
@@ -549,6 +699,21 @@ static void ep0_setup(void)
         usb_bulk_reset();
         break;
 
+    case USB_CLEAR_FEATURE:
+        /* Endpoint halt.  Linux calls usb_clear_halt() twice while probing
+         * cdc_acm; stalling it made the probe sit on a 5 s timeout before
+         * ttyACM0 appeared.  Reset the bulk state and acknowledge. */
+        if ((UsbSetupBuf->bRequestType & USB_REQ_RECIP_MASK) ==
+            USB_REQ_RECIP_ENDP) {
+            usb_bulk_reset();
+        }
+        len = 0;
+        break;
+
+    case USB_SET_FEATURE:
+        len = 0;
+        break;
+
     case USB_GET_STATUS:
         ep0_buf[0] = 0x00;
         ep0_buf[1] = 0x00;
@@ -566,6 +731,9 @@ static void ep0_setup(void)
     return;
 
 stall:
+#if USB_CDC
+    ep0_stalls++;
+#endif
     UEP0_CTRL = bUEP_R_TOG | bUEP_T_TOG | UEP_R_RES_STALL | UEP_T_RES_STALL;
 }
 
@@ -590,11 +758,46 @@ static void ep0_in_done(void)
         USB_DEV_AD = (USB_DEV_AD & bUDA_GP_BIT) | dev_addr_pending;
     }
     UEP0_T_LEN = 0;
+#if USB_CDC
+    /* Status stage of an OUT-data request is an IN ZLP and must carry
+     * DATA1 (bUEP_T_TOG is a level, not a toggle command).  Sending DATA0
+     * made the host discard it and retry until the 5 s control timeout -
+     * exactly the delay seen when a terminal opens the port. */
+    UEP0_CTRL = bUEP_T_TOG | UEP_R_RES_ACK | UEP_T_RES_ACK;
+#else
     UEP0_CTRL = UEP_R_RES_ACK | UEP_T_RES_NAK;
+#endif
 }
 
 static void ep0_out_done(void)
 {
+#if USB_CDC
+    if (usb_cdc_mode && ep0_cdc_pending) {
+        uint32_t baud;
+        RESET_KEEP = 0x22;
+        baud = (uint32_t)ep0_buf[0] |
+                        ((uint32_t)ep0_buf[1] << 8) |
+                        ((uint32_t)ep0_buf[2] << 16) |
+                        ((uint32_t)ep0_buf[3] << 24);
+        uint8_t i;
+
+        for (i = 0; i < 7; i++) {
+            cdc_line_coding[i] = ep0_buf[i];
+        }
+        ep0_cdc_pending = 0;
+        /* No division in the ISR: just publish the request. */
+        cdc_baud_req = baud;
+        cdc_baud_pending = 1;
+        RESET_KEEP = 0x23;
+
+        /* Status stage: IN ZLP carrying DATA1.  bUEP_T_TOG is a level
+         * (0 = DATA0, 1 = DATA1), and leaving it at 0/NAK makes the host
+         * retry the status forever (measured: 5 s control timeout). */
+        UEP0_T_LEN = 0;
+        UEP0_CTRL = bUEP_T_TOG | UEP_R_RES_ACK | UEP_T_RES_ACK;
+        return;
+    }
+#endif
     UEP0_T_LEN = 0;
     UEP0_CTRL = UEP_R_RES_ACK | UEP_T_RES_NAK;
 }
@@ -619,10 +822,17 @@ void usb_isr(void) __interrupt(INT_NO_USB) __using(1)
             break;
 
         case UIS_TOKEN_IN | 0:
+#if USB_CDC
+            ep0_ins++;
+#endif
             ep0_in_done();
             break;
 
         case UIS_TOKEN_OUT | 0:
+#if USB_CDC
+            ep0_outs++;
+            ep0_last_outlen = USB_RX_LEN;
+#endif
             ep0_out_done();
             break;
 
@@ -717,7 +927,20 @@ void usb_init(void)
     UEP3_DMA = (uint16_t)ep3_buf;
 
     /* EP1 and EP4 disabled; EP2 dual IN buffer; EP3 dual OUT buffer. */
+#if USB_CDC
+    if (usb_cdc_mode) {
+        /* CDC notification endpoint: declared in the config descriptor,
+         * never actually used, so keep it NAK-ing. */
+        UEP4_1_MOD = bUEP1_TX_EN;
+        UEP1_DMA = (uint16_t)ep1_buf;
+        UEP1_CTRL = UEP_T_RES_NAK;
+        UEP1_T_LEN = 0;
+    } else {
+        UEP4_1_MOD = 0x00;
+    }
+#else
     UEP4_1_MOD = 0x00;
+#endif
     UEP2_3_MOD = bUEP2_TX_EN | bUEP2_BUF_MOD | bUEP3_RX_EN | bUEP3_BUF_MOD;
 
     UEP0_CTRL = UEP_R_RES_ACK | UEP_T_RES_NAK;

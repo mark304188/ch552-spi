@@ -8,7 +8,7 @@
 CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出，用来
 烧录 SPI NOR / SPI NAND。性能优先，主机侧 Linux + Windows 通用。
 
-- 固件：`firmware/`，SDCC 4.x，当前版本 **1.5**
+- 固件：`firmware/`，SDCC 4.x，当前版本 **1.6**
 - 上位机：`host/`，纯 pyusb + 标准库
 - 许可：AGPL-3.0（`LICENSE`）
 
@@ -39,26 +39,33 @@ CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出�
    （SDCC 会静态分配到 DSEG 并让链接失败 `Could not get N consecutive
    bytes`），改用 `__xdata` 局部或文件级 `__xdata` 静态变量，栈保持 ≥90 B。
    热路径上的小计数器（`stream_read` 的 `n`/`spins`）可以留在 DSEG。
-7. **`__asm` 只能写成「C 框架 + 汇编循环体」**。整个函数都是 `__asm`
+7. **CDC 串口是可选构建**（`make CDC=1`，P3.3 拉低选串口，PID 0x5508）。
+   所有代码必须在 `#if USB_CDC` 里；PID 必须和桥的 0x5507 分开，否则
+   Windows 一个 VID:PID 只能绑一个驱动。CDC 类请求号记牢：
+   **0x20=SET_LINE_CODING（带 7 字节 OUT）**、0x21=GET_LINE_CODING（IN 7）、
+   0x22=SET_CONTROL_LINE_STATE；写反了主机每次改波特率都会卡 5 秒。
+   控制传输带 OUT 数据时，状态阶段的 IN ZLP 必须用 `bUEP_T_TOG`（DATA1），
+   `bUEP_R_TOG`/`bUEP_T_TOG` 是电平不是翻转命令。
+8. **`__asm` 只能写成「C 框架 + 汇编循环体」**。整个函数都是 `__asm`
    时 SDCC 不生成调用约定序言，调用双方对寄存器存活的理解不一致，
    实测任何此类版本都会写坏数据（`spi_write` 排查记录）。汇编块里
    只能引用静态/全局符号；指针/计数先存 static `__data` 变量再进块。
-8. **主频与供电绑定**：24 MHz 要求 VCC > 4.4 V；3.3 V 必须
+9. **主频与供电绑定**：24 MHz 要求 VCC > 4.4 V；3.3 V 必须
    `make VCC=3V3`（12 MHz）。**32 MHz 实测 USB 不枚举，不要用。**
-9. **协议字段一律小端**（addr/len/count/page）；只有 SPI 前缀字节按器件
+10. **协议字段一律小端**（addr/len/count/page）；只有 SPI 前缀字节按器件
    要求排列（NOR 地址 MSB first）。混用会导致"地址 0 正常、非零就错位"。
-10. **NOR 等待忙位要区分「没开始」和「已完成」**。命令被忽略（WP# 低、
+11. **NOR 等待忙位要区分「没开始」和「已完成」**。命令被忽略（WP# 低、
    块保护）时 WIP 不会置起，不能当成成功。
-11. **NAND（DS35M1GA）三个专有细节**：
+12. **NAND（DS35M1GA）三个专有细节**：
     - 上电后 `A0h` 块保护 = `0x38`（全片锁定），擦写会 E_FAIL；
       主机必须先 `SET FEATURE A0h=0x00` 解锁
     - `9Fh` READ ID 后跟 **1 个 dummy** 才是 ID
     - `03h` READ FROM CACHE 是「命令 + 2B 列地址 + **1 dummy** + 数据」；
       `02h` PROGRAM LOAD 没有 dummy
-12. **写路径先释放 OUT 缓冲、再移 SPI**，让 SPI 与 USB 重叠（写入 +45%）。
+13. **写路径先释放 OUT 缓冲、再移 SPI**，让 SPI 与 USB 重叠（写入 +45%）。
     `stream_write` / `stream_xfer` / `nor_program` / `nand_program_pages`
     都已按此实现，改动时别退回串行顺序。
-13. **不要提交 `host/ufprog/`**。它是 GPL-2.0-only 的本地克隆，与
+14. **不要提交 `host/ufprog/`**。它是 GPL-2.0-only 的本地克隆，与
     AGPL-3.0 不兼容，已在 `.gitignore` 中。
 
 ## 构建 / 烧录
@@ -67,6 +74,7 @@ CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出�
 make                 # 5V / 24 MHz（默认），SPI 最高 12 MHz
 make VCC=3V3         # 3.3V / 12 MHz，SPI 最高 6 MHz
 make DIAG_LATENCY=1  # 带延迟诊断（默认构建必须与发布版一致）
+make CDC=1           # 增加 USB CDC 串口模式（P3.3 拉低进串口）
 make flash           # ch55xtool，需要板子先按住 BOOT 上电
 ```
 
@@ -118,6 +126,7 @@ firmware/src/usb.c           描述符、EP0、ISR、双缓冲、EP0 状态查�
 firmware/src/protocol.c      命令分发、流式传输、NOR/NAND 加速命令
 firmware/src/spi.c           SPI0 主机驱动（性能关键路径）
 firmware/src/i2c.c           软件 I2C（24Cxx，复用 SPI 引脚）
+firmware/src/cdc.c           USB CDC 串口模式（make CDC=1，UART1 在 P1.6/P1.7）
 host/nor_id.py               ID 探测 + 状态查询 + Bridge 类
 host/speedtest.py            NOR 测速（--engine host|fw）
 host/nand_speedtest.py       NAND 测速（--ecc none|ondie|host）

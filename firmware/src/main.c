@@ -43,6 +43,9 @@
 #include <stdint.h>
 
 #include "board.h"
+#if USB_CDC
+#include "cdc.h"
+#endif
 #include "debug.h"
 #include "spi.h"
 #include "usb.h"
@@ -73,6 +76,14 @@ void main(void)
      * powered together with the bridge never sees a spurious select or
      * reset pulse. */
     board_init();
+
+#if USB_CDC
+    /* P3.3 low selects the serial personality instead of the bridge. */
+    if (cdc_mode_selected()) {
+        cdc_main(); /* never returns */
+    }
+#endif
+
     spi_init(SPI_CK_DIV4, 0);
 
     usb_init();

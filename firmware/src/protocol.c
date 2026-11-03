@@ -58,12 +58,13 @@ static __idata uint8_t spi_div = SPI_CK_DIV4; /* 6 MHz at Fsys = 24 MHz */
 static __idata uint8_t spi_mode3;
 
 /* 24Cxx I2C EEPROM settings (CMD_I2C_CFG).  Defaults match a 24C32/64. */
-static __idata uint8_t i2c_dev = 0x50;
-static __idata uint8_t i2c_addr_bytes = 2;
-static __idata uint8_t i2c_page = 32;
+/* xdata: iRAM is full, and these are touched once per command at most. */
+static __xdata uint8_t i2c_dev = 0x50;
+static __xdata uint8_t i2c_addr_bytes = 2;
+static __xdata uint8_t i2c_page = 32;
 /* 24C04/08/16 keep their high address bits in the low bits of the device
  * address byte (1/2/3 bits), because the word address is only 8 bits. */
-static __idata uint8_t i2c_blk_bits = 0;
+static __xdata uint8_t i2c_blk_bits = 0;
 static __idata uint8_t cs_held; /* CS asserted by CMD_CS, stream must not release it */
 
 /*---------------------------------------------------------------*

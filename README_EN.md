@@ -75,6 +75,7 @@ sudo apt install sdcc          # Debian/Ubuntu
 make                           # 24 MHz, 5 V supply (default, release build)
 make VCC=3V3                   # 3.3 V -> 12 MHz, SPI up to 6 MHz
 make DIAG_LATENCY=1            # Timer0 latency diagnostics (64-byte status)
+make CDC=1                     # add a USB CDC serial mode (P3.3 low)
 ```
 
 `make DIAG_LATENCY=1` is only for throughput investigations: it inserts Timer0 marks
@@ -267,7 +268,7 @@ long-term stability.
 
 ## Version
 
-* Firmware 1.5 / protocol 1.0
+* Firmware 1.6 / protocol 1.0
 * Target: CH552 (CH554 compatible, but USB host mode is not used)
 
 ## References
