@@ -35,6 +35,8 @@ CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出�
    0x00C0 ep2_buf[128]  0x0140 usb_reply_buf[192]
    0x0200 ...           编译器 xdata（512 B）
    ```
+   `make CDC=1` 时回包暂存缩到 176 B（0x0140–0x01EF），
+   0x01F0 起 16 B 给 EP1 通知端点。
 6. **iRAM 已经排满（DSEG ~82 B / 128）**。新函数一律不要用普通局部变量
    （SDCC 会静态分配到 DSEG 并让链接失败 `Could not get N consecutive
    bytes`），改用 `__xdata` 局部或文件级 `__xdata` 静态变量，栈保持 ≥90 B。
@@ -102,20 +104,23 @@ python3 host/speedtest.py --serial 3f8a1c22b4 -y         # 多设备时选板子
 注意：host 里 `FSYS_MHZ` 写死 24，3.3V 固件下打印的 SCK 是实际值的 2 倍；
 `--div 2` 在 12 MHz 主频下实际是 6 MHz。
 
-### 基线（W25Q32 / DS35M1GA，12 MHz SPI，校验通过，固件 1.4+）
+### 基线（W25Q32 / DS35M1GA，12 MHz SPI，校验通过，固件 1.6）
 
 | | 写入 | 读取 |
 |---|---|---|
-| NOR 固件加速 | 305 KiB/s | 670 KiB/s |
-| NAND 固件加速 | 500 KiB/s | 641 KiB/s |
-| NAND + ECC（片上/主机 BCH） | ≈500 KiB/s | ≈500 KiB/s |
+| NOR 固件加速 | 295–305 KiB/s | 660–670 KiB/s |
+| NAND 固件加速 | 493–500 KiB/s | 626–641 KiB/s |
+| NAND + ECC（片上/主机 BCH） | ≈493 KiB/s | ≈500 KiB/s |
+
+擦除速度由芯片决定（不同批次实测 33–86 ms/扇区），不要写死某个数。
 
 > NAND 的数字是纯顺序读写，**不含坏块扫描**。实际烧录时 FTL/上位机要先
 > 读每块第 1/2 页 OOB 的坏块标记并跳过坏块（1 Gbit 共 1024 块，至少
 > 2048 次页读）；如果烧录前做全片扫描，这部分固定开销对小镜像尤其明显，
 > 实际有效速度会低于基线。
 
-USB 全速 bulk 是瓶颈（约 0.43 MiB/s），SPI 和 ECC 都不是。
+USB 全速 bulk 是瓶颈（实测读约 660 KiB/s，理论上限约 1.2 MB/s），
+SPI 和 ECC 都不是。
 
 ## 代码结构
 

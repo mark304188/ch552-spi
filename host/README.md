@@ -18,7 +18,7 @@ python3 host/nor_id.py -v         # 打印收发的原始 USB 帧
 输出示例：
 
 ```
-桥       : 固件 v1.0, 协议 v1
+桥       : 固件 v1.6, 协议 v1
 SPI      : mode 0, SCK = 6.0 MHz (div=4)
 
 JEDEC ID : EF 40 16 00
@@ -31,7 +31,7 @@ JEDEC ID : EF 40 16 00
 `--status` 输出示例（bulk 不工作时用它判断固件是否活着）：
 
 ```
-桥       : 固件 v1.0, 协议 v1
+桥       : 固件 v1.6, 协议 v1
 寄存器   : UEP2_3_MOD=95 UEP2_CTRL=02 UEP3_CTRL=02 UEP3_DMA_L=40
 主循环   : tick=2856 phase=0 cmd=0x00
 中断计数 : isr=157 setup=50 out=0 in=0
@@ -72,8 +72,9 @@ JEDEC ID : FF FF FF FF
 
 ## Windows
 
-两个脚本都是纯 pyusb + 标准库，没有平台相关代码，可以直接跑，但需要先
-准备好两样东西：
+`nor_id.py` / `speedtest.py` / `nand_speedtest.py` / `eeprom24.py`
+都是纯 pyusb + 标准库，没有平台相关代码，可以直接跑，但需要先准备好
+两样东西：
 
 ```powershell
 pip install pyusb libusb-package
@@ -189,8 +190,9 @@ python3 host/speedtest.py --engine fw -y   # 固件内循环（NOR 加速命令�
 
 写速的瓶颈通常不是 SPI，而是**每页两次 USB 往返**（WREN、PP）加上 WIP
 轮询。VirtualBox/USB 直通的往返约 2~4 ms/次，所以一页 30 ms 里有 25 ms
-是 USB 延迟。裸机上会明显更快；要进一步提速，需要固件提供「按地址连续
-编程」的复合命令（设备内部完成 WREN/PP/轮询），把往返摊薄到整块数据。
+是 USB 延迟。裸机上会明显更快；固件已经提供「按地址连续编程」的复合命令
+（`CMD_NOR_PROGRAM`，即 `--engine fw`），把 WREN/PP/轮询搬进设备、往返
+摊薄到整块数据。
 
 > 注意：擦除和编程前都必须先发 WREN（0x06）。脚本已经处理；自己写上位机
 > 时最容易漏掉这一步，表现为“命令都成功但数据没变”。
@@ -214,8 +216,9 @@ python3 host/eeprom24.py --chip 24c02 --size 256 --read dump.bin
   不会写坏内容；只覆盖 1 字节地址的小容量型号，24C32 及以上仍需 `--chip`。
 * `--chip` 决定容量、地址字节数（24C01–16 用 1 字节，24C32+ 用 2 字节）、
   页大小（写分页）以及 24C04/08/16 放在器件地址里的块位数。
-* 速度约 50–100 kHz（软件 I²C + 内部上拉），写一个字节还有约 5 ms 的
-  内部写周期，整片写入按分钟计。
+* 速度约 25–50 kHz（软件 I²C + 内部上拉；24 MHz 约 50 kHz，12 MHz 约
+  25 kHz），每个写页（8–128 B）有一次约 5 ms 的内部写周期，整片写入
+  按分钟计。
 * 24C04/08/16 的高位地址由固件从 `addr >> 8` 自动填进器件地址，
   整片都能访问。
 
@@ -249,8 +252,8 @@ python3 host/nand_speedtest.py --ecc host  --div 2 -y   # 主机 BCH-4
 
 - **ID**：`E5 21` = DS35M1GA（1.8V），`E5 71` = DS35Q1GA（3.3V）。
   脚本会打印对应型号；1.8V 器件会额外提示确认 IO 电平。
-- **ECC**：脚本显式关闭并回读 `B0h` 确认 bit4=0。开启 ECC 时读回数据
-  还要检查 `SR[5:4]`，本工具不做。
+- **ECC**：脚本显式关闭并回读 `B0h` 确认 bit4=0。`--ecc ondie` 时会对
+  读回页抽样检查 `SR[5:4]`（全 0 表示无错）。
 - **OOB**：写入时 OOB 全填 `0xFF`，避免把坏块标记（OOB 第 1 字节）写坏；
   校验只比较主区 2048 B。
 - **坏块**：按手册用块内第 1/2 页 OOB 第 1 字节判断，自动跳过并寻找

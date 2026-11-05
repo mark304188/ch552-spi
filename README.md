@@ -32,6 +32,9 @@ Linux 下用 libusb/usbfs 即可，无需内核驱动。接口协议见
 * **同一个 8-pin 座子也支持 24Cxx I²C EEPROM**：固件把 MOSI/SCK 临时当作
   SDA/SCL（开漏 + 内部上拉），地址脚 A0–A2 由 P1.4/P1.6/P3.2 驱动，
   WP 由 P3.4 控制，不需要改板。
+* **可选的 USB CDC 串口模式**（`make CDC=1`）：启动时 P3.3 为低就枚举成
+  `1a86:5508` 的 CDC-ACM 串口（UART1 在 P1.6/P1.7），为高/悬空则仍是
+  本桥。两种人格不会同时运行，默认构建完全不含这部分代码。
 
 ## 目录结构
 
@@ -42,21 +45,30 @@ Linux 下用 libusb/usbfs 即可，无需内核驱动。接口协议见
 │   │   ├── ch552.h             CH552 寄存器定义（依据数据手册整理）
 │   │   ├── ch554_usb.h         USB 协议常量 / 描述符结构
 │   │   ├── spi.h               SPI 主机驱动接口
+│   │   ├── i2c.h               软件 I2C 接口（24Cxx）
+│   │   ├── cdc.h               CDC 串口模式接口（make CDC=1）
 │   │   ├── usb.h               USB 设备核心接口
 │   │   ├── protocol.h          USB-SPI 协议定义
+│   │   ├── board.h             板级引脚配置
 │   │   └── debug.h             时钟 / 延时 / UART 调试
 │   └── src/
-│       ├── main.c              入口、主循环
+│       ├── main.c              入口、主循环、模式选择
 │       ├── usb.c               USB 设备核心（描述符、EP0、中断、双缓冲）
-│       ├── protocol.c          命令分发、流式传输
+│       ├── protocol.c          命令分发、流式传输、NOR/NAND/I2C 命令
 │       ├── spi.c               SPI0 驱动（性能关键路径）
+│       ├── i2c.c               软件 I2C（24Cxx）
+│       ├── cdc.c               CDC 串口 ↔ UART1（make CDC=1）
+│       ├── board.c             板级引脚驱动
 │       └── debug.c             时钟配置、延时
 ├── docs/
 │   ├── protocol.md             上位机接口文档（协议规范）
 │   └── hardware.md             引脚、接线、供电说明
 └── host/
+    ├── nor_id.py               JEDEC ID 探测、状态查询、设备列表
+    ├── speedtest.py            NOR 擦除/写入/读回测速
+    ├── nand_speedtest.py       NAND ID 与测速（含 ECC）
     ├── eeprom24.py             24Cxx I²C EEPROM 读写/校验
-    ├── nor_id.py               最简 JEDEC ID 探测工具
+    ├── bch.py                  BCH-4 参考实现
     ├── README.md               工具用法与可复用的 Bridge 类
     └── 99-ch552-spi.rules      udev 规则（免 root 访问）
 ```
@@ -81,7 +93,7 @@ sudo apt install sdcc
 # https://sourceforge.net/projects/sdcc/files/sdcc-linux-amd64/
 
 make                      # 24 MHz，USB 5V 供电（默认，与发布固件一致）
-make FREQ_SYS=12000000    # 3.3V 供电时使用
+make VCC=3V3              # 3.3V 供电（12 MHz，等价于 FREQ_SYS=12000000）
 make DIAG_LATENCY=1       # 带 Timer0 延迟诊断（EP0 状态 64 字节）
 make CDC=1                # 额外支持 USB CDC 串口模式（P3.3 拉低进入）
 ```
@@ -99,12 +111,13 @@ make SDCC=/path/to/sdcc/bin/sdcc PACKIHX=/path/to/sdcc/bin/packihx
 
 ```
 build/ch552_spi_bridge.hex   Intel HEX，用 WCHISPTool 烧录
-build/ch552_spi_bridge.bin   原始二进制，用 ch552tool / librech551 烧录
+build/ch552_spi_bridge.bin   原始二进制，用 ch55xtool / librech551 烧录
 ```
 
-当前固件约 4.7 KB（可用 14 KB）。RAM：xRAM 端点缓冲固定占
-0x0000–0x01FF（EP0 64B + EP3 双 64B + EP2 双 64B + 192B 回包暂存），
-编译器 xdata 从 0x0200 起 512 B，iRAM 留约 158 B 栈空间。
+默认构建约 10.2 KB（可用 14 KB），`make CDC=1` 约 11.4 KB。RAM：xRAM
+端点缓冲固定占 0x0000–0x01FF（EP0 64B + EP3 双 64B + EP2 双 64B + 回包
+暂存；CDC 构建把回包暂存缩到 176 B，末 16 B 给 EP1 通知端点），编译器
+xdata 从 0x0200 起 512 B，iRAM 留约 119 B（CDC 构建 103 B）栈空间。
 
 ### 烧录
 
@@ -134,11 +147,16 @@ CH552 编程器板：
 | P1.4  | 输出 | CS#       | 软件片选，可在 `board.h` 改 |
 | P3.2  | 输出 | /WP       | 推挽，上电为高（可写），`board.h` 可改 |
 | P3.4  | 输出 | /HOLD     | 推挽，上电为高（正常响应），`board.h` 可改 |
+| P3.3  | 输入 | —         | `make CDC=1` 时低电平选择 CDC 串口（PID 0x5508），高/悬空为桥 |
 | 3V3   | 电源 | VCC       | CH552 内部 LDO 输出能力有限，建议外部 3.3 V |
 | GND   | —    | GND       | |
 
-> 注意：CH552 的 P1.6 同时是 UART1 的 RXD、P1.7 是 UART1 的 TXD。本固件
-> 不使用 UART1，因此不冲突。UART0（P3.0/P3.1）保留给调试口。
+> 注意：CH552 的 P1.6 同时是 UART1 的 RXD、P1.7 是 UART1 的 TXD。
+> 默认构建不使用 UART1；`make CDC=1` 的串口模式会用它们，两种模式不会
+> 同时运行，所以不冲突。UART0（P3.0/P3.1）保留给调试口。
+>
+> 24Cxx 插同一座子时：SDA=P1.5、SCL=P1.7、A0=P1.4、A1=P1.6、A2=P3.2、
+> WP=P3.4（详见 `docs/hardware.md` 4.2 节）。
 
 ## 上位机
 
@@ -195,12 +213,12 @@ python3 host/nor_id.py --div 8    # 3 MHz，线长时更稳
 ```
 
 ```
-桥       : 固件 v1.4, 协议 v1
+桥       : 固件 v1.6, 协议 v1
 SPI      : mode 0, SCK = 6.0 MHz (div=4)
 
-JEDEC ID : EF 40 18 00
+JEDEC ID : EF 40 16 00
 厂商     : Winbond (0xEF)
-容量     : 0x18 -> 16 MB (128 Mbit)
+容量     : 0x16 -> 4 MB (32 Mbit)
 ```
 
 ### 自己实现的起点
@@ -232,8 +250,8 @@ print("id", r[2:5].hex())                  # r[1] 是发送 0x9F 时的无效字
 * SPI 时钟最高 **12 MHz**（`SPI0_CK_SE = 2`，即 Fsys/2）。上电默认
   **6 MHz**（`div = 4`）以兼顾杜邦线/长走线的信号完整性，识别到 Flash 后
   可用 `CMD_SET_SPI_CFG` 提到 12 MHz。
-* SPI 字节循环约 16 个 Fsys 周期/字节，按指令周期估算 SPI 侧约
-  1.2 MB/s。
+* SPI 字节循环约 16 个 Fsys 周期/字节（12 MHz SCK 下移位本身就占
+  0.67 µs），移位上限约 1.5 MB/s。
 * USB 全速 bulk 是真正的瓶颈（理论上限约 1.06 MB/s，实际 0.5–0.9 MB/s）。
 * 页编程/页读取用流式命令，单个 256 B 页 = 1 个命令帧 + 4 个数据帧。
 * **加速命令**（`CMD_NOR_PROGRAM` / `CMD_NOR_ERASE` /
@@ -242,10 +260,12 @@ print("id", r[2:5].hex())                  # r[1] 是发送 0x9F 时的无效字
 
   | 路径 | 写入 | 擦除 |
   |---|---|---|
-  | 主机逐页（`CMD_STREAM_WRITE`） | 10 KiB/s | 72 KiB/s |
-  | 固件内循环 12 MHz | **305 KiB/s** | **122 KiB/s** |
+  | 主机逐页（`CMD_STREAM_WRITE`） | 10 KiB/s | ~72 KiB/s |
+  | 固件内循环 12 MHz | **295–305 KiB/s** | 46–122 KiB/s（芯片相关） |
 
-  12 MHz 下 NOR 读取约 **670 KiB/s**（校验通过）。`spi_read_fill` 与
+  12 MHz 下 NOR 读取约 **660–670 KiB/s**（校验通过）。擦除时间由 Flash
+  本身决定（不同批次实测 33–86 ms/扇区），上表只是其中一颗 W25Q32 的
+  样例。`spi_read_fill` 与
   `spi_write` 热路径是「C 框架 + 汇编循环」的预取流水线（取数与移位
   重叠），这已经是 CH552 CPU 贴着 12 MHz 移位速率的极限。
 
@@ -254,9 +274,9 @@ print("id", r[2:5].hex())                  # r[1] 是发送 0x9F 时的无效字
   | 路径 | 写入 | 读取 |
   |---|---|---|
   | 主机逐页（`CMD_STREAM_*`） | 42 KiB/s | 55 KiB/s |
-  | 固件内循环 12 MHz | **500 KiB/s** | **641 KiB/s** |
-  | 同上 + 片上 ECC | ≈500 KiB/s | ≈500 KiB/s |
-  | 同上 + 主机 BCH-4 | ≈500 KiB/s | ≈500 KiB/s |
+  | 固件内循环 12 MHz | **493–500 KiB/s** | **626–641 KiB/s** |
+  | 同上 + 片上 ECC | ≈493 KiB/s | ≈500 KiB/s |
+  | 同上 + 主机 BCH-4 | ≈493 KiB/s | ≈500 KiB/s |
 
   > 上表是纯顺序读写吞吐，**不含坏块扫描和擦除**。实际烧录时 FTL/上位机
   > 需要先读每块第 1/2 页的 OOB 坏块标记并跳过坏块（1 Gbit 共 1024 块，
@@ -276,7 +296,7 @@ print("id", r[2:5].hex())                  # r[1] 是发送 0x9F 时的无效字
 | JEDEC ID @ 12 MHz | 同上（SPI 最高时钟可用） |
 | RDSR | `0x00`（WIP=0、WEL=0） |
 | 读地址 0 | 全 `0xFF`（空片），重复读取一致 |
-| 固件加速读写 | 64 KiB @ 12 MHz，写 305 / 读 670 KiB/s，校验通过 |
+| 固件加速读写 | 64 KiB @ 12 MHz，写 ~300 / 读 ~665 KiB/s，校验通过 |
 
 页编程/擦除/校验、SPI NAND、ECC 均已在硬件上验证；尚未验证的是坏块
 替换、4 字节地址 NOR、x2/x4 模式和长时间稳定性。

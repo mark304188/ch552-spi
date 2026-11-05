@@ -114,7 +114,7 @@
 #define CMD_NAND_PROGRAM_PAGES 0x27
 
 /* Board control. */
-#define CMD_GPIO_WRITE 0x30 /* payload [pin][value]  (no reply)    */
+#define CMD_GPIO_WRITE 0x30 /* payload [pin][value] -> 1 byte      */
 #define CMD_GPIO_READ 0x31  /* payload [pin] -> 2 bytes            */
 
 /* 24Cxx I2C EEPROM in the shared 8-pin socket.  These commands take the
@@ -122,12 +122,15 @@
  * they can be mixed with the SPI commands in any order.
  *
  *   CMD_I2C_PROBE        -> [status][bitmap]   bit0..7 = 0x50..0x57
- *   CMD_I2C_CFG          [dev7][addr_bytes][page] -> [status]
+ *   CMD_I2C_CFG          [dev7][addr_bytes][page][blk_bits] -> [status]
  *                        dev7       0x50..0x57, low 3 bits drive A2..A0
  *                        addr_bytes 1 (24C01..24C16) or 2 (24C32..)
  *                        page       8/16/32/64/128, power of two
+ *                        blk_bits   0..3, only for addr_bytes=1: high
+ *                                   address bits carried in the device
+ *                                   address (24C04/08/16 use 1/2/3)
  *   CMD_I2C_READ         [addr32][len32] -> data + [status]
- *   CMD_I2C_WRITE        [addr32][len32] + data -> [status][done32]
+ *   CMD_I2C_WRITE        [addr32][len32] + data -> [status][done24]
  *                        split at page boundaries internally, each page
  *                        is followed by ACK polling of the write cycle */
 #define CMD_I2C_PROBE 0x50

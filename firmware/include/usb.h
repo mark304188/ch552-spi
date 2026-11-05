@@ -23,9 +23,6 @@
  * Works even if the bulk endpoints are misbehaving. */
 #define VENDOR_REQ_STATUS 0x42
 
-/* The released layout is 32 bytes.  A `make DEBUG=1` build appends the
- * timer-based latency counters (see protocol.c) and reports 64 bytes, so
- * the status request length tells the host which build it is talking to. */
 /* Reply sizes for the vendor status request.  The released layout is 32
  * bytes and stays byte-identical; a host may ask for up to 64 to also get
  * the latency counters (DIAG build) and the chip unique ID. */

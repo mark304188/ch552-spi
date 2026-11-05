@@ -45,15 +45,19 @@ WinUSB. The wire protocol is documented in [`docs/protocol.md`](docs/protocol.md
 ```
 ├── Makefile                    firmware build (SDCC)
 ├── firmware/
-│   ├── include/                ch552.h, ch554_usb.h, spi.h, usb.h,
-│   │                           protocol.h, debug.h
-│   └── src/                    main.c, usb.c, protocol.c, spi.c, debug.c
+│   ├── include/                ch552.h, ch554_usb.h, spi.h, i2c.h,
+│   │                           cdc.h, usb.h, protocol.h, board.h, debug.h
+│   └── src/                    main.c, usb.c, protocol.c, spi.c, i2c.c,
+│                               cdc.c, board.c, debug.c
 ├── docs/
 │   ├── protocol.md             host interface specification
 │   └── hardware.md             pins, wiring, power
 └── host/
     ├── eeprom24.py             24Cxx I2C EEPROM read/write/verify
-    ├── nor_id.py               minimal JEDEC ID probe
+    ├── speedtest.py            NOR erase/write/read benchmark
+    ├── nand_speedtest.py       NAND ID and speed test (ECC)
+    ├── bch.py                  BCH-4 reference implementation
+    ├── nor_id.py               JEDEC ID probe, status, device list
     ├── README.md               tool usage and reusable Bridge class
     └── 99-ch552-spi.rules      udev rule (no root needed)
 ```
@@ -95,10 +99,11 @@ build/ch552_spi_bridge.hex   Intel HEX, flash with WCHISPTool
 build/ch552_spi_bridge.bin   raw binary, flash with ch55xtool / librech551
 ```
 
-Current firmware is about 7.8 KB of the 14 KB available. xRAM:
+The default build is about 10.2 KB of the 14 KB available (`make CDC=1`
+is about 11.4 KB). xRAM:
 0x0000-0x01FF is reserved for the USB endpoint buffers (EP0 64 B, EP3 2x64 B,
 EP2 2x64 B, 192 B reply staging); the compiler's xdata starts at 0x0200
-(512 B); about 113 B of iRAM is left for the stack.
+(512 B); about 119 B of iRAM is left for the stack (103 B with CDC).
 
 ### Flashing
 
@@ -122,12 +127,15 @@ defaults match the common CH552 programmer boards:
 | P1.5 | out | SI / IO0 | SPI0 MOSI |
 | P1.4 | out | CS# | software CS, change in `board.h` |
 | P3.2 | out | /WP | push-pull, high at boot |
+| P3.3 | in | - | with `make CDC=1`, low selects the CDC serial port (PID 0x5508) |
 | P3.4 | out | /HOLD | push-pull, high at boot |
 | 3V3 | power | VCC | external 3.3 V recommended |
 | GND | - | GND | |
 
-Note: P1.6/P1.7 are also UART1 RXD/TXD; this firmware does not use UART1.
-UART0 (P3.0/P3.1) is kept for debugging.
+Note: P1.6/P1.7 are also UART1 RXD/TXD. The default build does not use
+UART1; `make CDC=1` does, in the serial personality - the two never run at
+the same time. UART0 (P3.0/P3.1) is kept for debugging, and 24Cxx parts use
+SDA=P1.5, SCL=P1.7, A0=P1.4, A1=P1.6, A2=P3.2, WP=P3.4 in the same socket.
 
 ## Host side
 
@@ -211,7 +219,7 @@ print("id", r[2:5].hex())                  # r[1] is the byte clocked during 0x9
   default is **6 MHz** (`div = 4`) for signal integrity on long wires;
   `CMD_SET_SPI_CFG` can raise it to 12 MHz once the flash is identified.
 * The SPI byte loop costs about 16 Fsys cycles per byte; the SPI side is
-  roughly 1.2 MB/s at 12 MHz.
+  roughly 1.5 MB/s at 12 MHz.
 * USB full-speed bulk is the real bottleneck (theoretical ~1.06 MB/s,
   0.5-0.9 MB/s in practice).
 * Page program/read use streaming commands: one 256 B page is one command
@@ -223,10 +231,12 @@ print("id", r[2:5].hex())                  # r[1] is the byte clocked during 0x9
 
   | Path | Write | Erase |
   |---|---|---|
-  | Host-driven (`CMD_STREAM_WRITE`) | 10 KiB/s | 72 KiB/s |
-  | Firmware loop, 12 MHz | **305 KiB/s** | **122 KiB/s** |
+  | Host-driven (`CMD_STREAM_WRITE`) | 10 KiB/s | ~72 KiB/s |
+  | Firmware loop, 12 MHz | **295-305 KiB/s** | 46-122 KiB/s (part dependent) |
 
-  NOR read is about **670 KiB/s** at 12 MHz (verified).  The `spi_read_fill`
+  NOR read is about **660-670 KiB/s** at 12 MHz (verified). Erase time is
+  set by the flash itself (33-86 ms/sector measured across parts); the
+  table shows one W25Q32 sample.  The `spi_read_fill`
   and `spi_write` hot paths are hand-written assembly loops in a C frame
   (the prefetch overlaps the shift), which is roughly the limit of the
   CH552 CPU next to the 12 MHz SPI shift itself.
@@ -236,9 +246,9 @@ print("id", r[2:5].hex())                  # r[1] is the byte clocked during 0x9
   | Path | Write | Read |
   |---|---|---|
   | Host-driven (`CMD_STREAM_*`) | 42 KiB/s | 55 KiB/s |
-  | Firmware loop, 12 MHz | **500 KiB/s** | **641 KiB/s** |
-  | + on-die ECC | ≈500 KiB/s | ≈500 KiB/s |
-  | + host BCH-4 | ≈500 KiB/s | ≈500 KiB/s |
+  | Firmware loop, 12 MHz | **493-500 KiB/s** | **626-641 KiB/s** |
+  | + on-die ECC | ≈493 KiB/s | ≈500 KiB/s |
+  | + host BCH-4 | ≈493 KiB/s | ≈500 KiB/s |
 
   > The table is pure sequential throughput, **without bad-block scanning or
   > erase**. A real burn must first read the bad-block marker from page 1/2 of
@@ -260,7 +270,7 @@ Verified on a common CH552 SPI programmer board (`/WP`=P3.2, `/HOLD`=P3.4):
 | JEDEC ID @ 12 MHz | same (maximum SPI clock works) |
 | RDSR | `0x00` (WIP=0, WEL=0) |
 | Read at address 0 | all `0xFF` (blank), repeatable |
-| Accelerated R/W | 64 KiB @ 12 MHz, write 305 / read 670 KiB/s, verified |
+| Accelerated R/W | 64 KiB @ 12 MHz, write ~300 / read ~665 KiB/s, verified |
 
 Page program/erase/verify, SPI NAND and ECC have all been verified on hardware.
 Not yet verified: bad-block replacement, 4-byte-address NOR, x2/x4 modes and
