@@ -8,7 +8,7 @@
 CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出，用来
 烧录 SPI NOR / SPI NAND。性能优先，主机侧 Linux + Windows 通用。
 
-- 固件：`firmware/`，SDCC 4.x，当前版本 **1.6**
+- 固件：`firmware/`，SDCC 4.x，当前版本 **1.7**
 - 上位机：`host/`，纯 pyusb + 标准库
 - 许可：AGPL-3.0（`LICENSE`）
 
@@ -48,26 +48,33 @@ CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出�
    0x22=SET_CONTROL_LINE_STATE；写反了主机每次改波特率都会卡 5 秒。
    控制传输带 OUT 数据时，状态阶段的 IN ZLP 必须用 `bUEP_T_TOG`（DATA1），
    `bUEP_R_TOG`/`bUEP_T_TOG` 是电平不是翻转命令。
-8. **`__asm` 只能写成「C 框架 + 汇编循环体」**。整个函数都是 `__asm`
+8. **Windows 免驱靠 MS OS 2.0 描述符**（`usb.c` 的 `bos_desc` / `msos_desc`）：
+   `dev_desc.bcdUSB` 必须是 **0x0210**，否则主机不会请求 BOS；厂商请求
+   `bRequest=0x01` 返回 30 字节描述符集（集合头 + Compatible ID
+   `"WINUSB"`）。**必须保持单接口非复合**（`bDeviceClass = 0xFF`）：
+   写成 `0x00` 会让 Windows 走 usbccgp，必须改用配置/功能子集，长度算错
+   就是 Code 43 / Code 28。**CDC 人格不能提供 BOS**（`bridge_mode()`
+   判断），否则 Windows 会把它绑到 WinUSB 而不是 usbser.sys。
+9. **`__asm` 只能写成「C 框架 + 汇编循环体」**。整个函数都是 `__asm`
    时 SDCC 不生成调用约定序言，调用双方对寄存器存活的理解不一致，
    实测任何此类版本都会写坏数据（`spi_write` 排查记录）。汇编块里
    只能引用静态/全局符号；指针/计数先存 static `__data` 变量再进块。
-9. **主频与供电绑定**：24 MHz 要求 VCC > 4.4 V；3.3 V 必须
+10. **主频与供电绑定**：24 MHz 要求 VCC > 4.4 V；3.3 V 必须
    `make VCC=3V3`（12 MHz）。**32 MHz 实测 USB 不枚举，不要用。**
-10. **协议字段一律小端**（addr/len/count/page）；只有 SPI 前缀字节按器件
+11. **协议字段一律小端**（addr/len/count/page）；只有 SPI 前缀字节按器件
    要求排列（NOR 地址 MSB first）。混用会导致"地址 0 正常、非零就错位"。
-11. **NOR 等待忙位要区分「没开始」和「已完成」**。命令被忽略（WP# 低、
+12. **NOR 等待忙位要区分「没开始」和「已完成」**。命令被忽略（WP# 低、
    块保护）时 WIP 不会置起，不能当成成功。
-12. **NAND（DS35M1GA）三个专有细节**：
+13. **NAND（DS35M1GA）三个专有细节**：
     - 上电后 `A0h` 块保护 = `0x38`（全片锁定），擦写会 E_FAIL；
       主机必须先 `SET FEATURE A0h=0x00` 解锁
     - `9Fh` READ ID 后跟 **1 个 dummy** 才是 ID
     - `03h` READ FROM CACHE 是「命令 + 2B 列地址 + **1 dummy** + 数据」；
       `02h` PROGRAM LOAD 没有 dummy
-13. **写路径先释放 OUT 缓冲、再移 SPI**，让 SPI 与 USB 重叠（写入 +45%）。
+14. **写路径先释放 OUT 缓冲、再移 SPI**，让 SPI 与 USB 重叠（写入 +45%）。
     `stream_write` / `stream_xfer` / `nor_program` / `nand_program_pages`
     都已按此实现，改动时别退回串行顺序。
-14. **不要提交 `host/ufprog/`**。它是 GPL-2.0-only 的本地克隆，与
+15. **不要提交 `host/ufprog/`**。它是 GPL-2.0-only 的本地克隆，与
     AGPL-3.0 不兼容，已在 `.gitignore` 中。
 
 ## 构建 / 烧录

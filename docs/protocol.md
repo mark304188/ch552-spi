@@ -15,15 +15,14 @@
 |---|---|
 | `idVendor` | `0x1A86` |
 | `idProduct` | `0x5507` |
-| `bcdUSB` | `0x0200` |
+| `bcdUSB` | `0x0210`（BOS 在 2.10 及以上才会被主机请求） |
 | `bcdDevice` | `0x0100` |
 | 配置数 / 接口数 | 1 / 1 |
 | 接口 0 | `bInterfaceClass = 0xFF`（厂商自定义） |
 | 端点 `0x82` | Bulk IN，`wMaxPacketSize = 64` |
 | 端点 `0x03` | Bulk OUT，`wMaxPacketSize = 64` |
 
-默认构建除标准控制请求外只实现了一个 vendor 控制请求（`bRequest=0x42`，
-见 2.3），没有 HID/CDC 之类的复合接口，所以不会被系统驱动占用。
+默认构建没有 HID/CDC 之类的复合接口，所以不会被系统驱动占用。
 `make CDC=1` 的构建是例外：它枚举成标准 CDC-ACM 设备（PID `0x5508`），
 由系统串口驱动绑定，见 1.3。
 
@@ -52,16 +51,37 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="1a86", ATTR{idProduct}=="5507", \
     MODE="0660", GROUP="plugdev"
 ```
 
-### 1.2 Windows
+### 1.2 Windows（MS OS 2.0 免驱）
 
-接口是厂商自定义类，Windows 不会自动绑定驱动。两种做法：
+桥模式带 **MS OS 2.0** 描述符，Windows 10/11 会自动给接口 0 加载
+`winusb.sys`，**不需要 Zadig**。机制是：`bcdUSB = 0x0210`，
+`GET_DESCRIPTOR(BOS)` 返回一个 MS OS 2.0 平台能力描述符
+（UUID `{D8DD60DF-4589-4CC7-9CD2-659D9E648A9F}`，`bMS_VendorCode = 0x01`），
+Windows 随后取描述符集：
 
-1. 用 **Zadig** 把接口 0 绑定到 **WinUSB**（或 libusbK）。之后用
-   libusb 的 Windows 后端即可，代码与 Linux 完全一致。
-2. 自行提供 INF（`USB\VID_1A86&PID_5507&MI_00`）指向 `winusb.sys`。
+| 字段 | 值 |
+|---|---|
+| `bmRequestType` | `0xC0`（IN，vendor，device） |
+| `bRequest` | `0x01` |
+| `wValue` | `0` |
+| `wIndex` | `7`（MS OS 2.0 描述符集） |
+| `wLength` | `30`（描述符集总长） |
 
-后续如果需要 Windows 完全免驱，可以在固件里加 MS OS 2.0 描述符
-（BOS + WINUSB CompatibleID），协议本身不需要改动。
+桥是**单接口、非复合设备**（`bDeviceClass = 0xFF`），所以描述符集按规范取
+最简形式：集合头(10) + Compatible ID(20) = 30 字节，Compatible ID 为
+`"WINUSB"`，作用于整个设备。
+
+（配置子集 / 功能子集只用于 `usbccgp.sys` 管理的复合设备。之前把设备
+描述成 `bDeviceClass = 0x00` 又给了子集，Windows 会先报 Code 43，子集
+长度再错一点就变成 Code 28。）
+
+Linux 完全忽略这些描述符。
+
+Windows 7/8 不认 MS OS 2.0，或者设备管理器里出现黄色感叹号时，再退回
+**Zadig** 把接口 0 绑定到 WinUSB（或 libusbK），或自行提供 INF
+（`USB\VID_1A86&PID_5507&MI_00`）指向 `winusb.sys`。
+
+CDC 人格（PID `0x5508`）不提供 BOS —— 它必须留给 `usbser.sys`。
 
 ---
 
@@ -122,6 +142,9 @@ P3.3 为高（或悬空，内部上拉）时仍是本文描述的桥（`0x5507`�
 >   页编程循环的往返次数。
 
 ### 2.3 固件状态查询（EP0 厂商请求，可选）
+
+> EP0 上共有两个厂商请求：`bRequest=0x01`（MS OS 2.0 描述符，见 1.1）和
+> `bRequest=0x42`（下面这个状态查询）。两者互不影响。
 
 除了 bulk 通道，设备还实现了一个**走 EP0 的厂商请求**，用来在不依赖
 bulk 端点的情况下确认固件版本和端点寄存器状态。上位机排查问题时很有用。

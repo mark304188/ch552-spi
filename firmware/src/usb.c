@@ -56,8 +56,8 @@ uint8_t __xdata __at(0x0140) usb_reply_buf[REPLY_BUF_SIZE];
  * Windows. */
 __code uint8_t dev_desc[] = {
     0x12, 0x01,     /* bLength, bDescriptorType               */
-    0x00, 0x02,     /* bcdUSB 2.00                            */
-    0x00,           /* bDeviceClass     : defined per interface */
+    0x10, 0x02,     /* bcdUSB 2.10 (needed for the BOS)       */
+    0xFF,           /* bDeviceClass: vendor specific (non-composite) */
     0x00,           /* bDeviceSubClass                        */
     0x00,           /* bDeviceProtocol                        */
     EP0_SIZE,       /* bMaxPacketSize0                        */
@@ -88,6 +88,68 @@ __code uint8_t cfg_desc[] = {
 
     /* EP3 OUT, bulk, 64 bytes */
     0x07, 0x05, EP_OUT_ADDR, 0x02, MAX_PACKET_SIZE, 0x00, 0x00
+};
+
+#if USB_CDC
+extern uint8_t usb_cdc_mode; /* defined with the CDC descriptors below */
+#endif
+
+/* 1 in the SPI-bridge personality; 0 when the CDC build is running as
+ * the serial port (that one must keep usbser.sys, not WinUSB). */
+static uint8_t bridge_mode(void)
+{
+#if USB_CDC
+    return (uint8_t)(usb_cdc_mode ? 0 : 1);
+#else
+    return 1;
+#endif
+}
+
+/*---------------------------------------------------------------*
+ * MS OS 2.0 descriptors (Windows auto-binding)                 *
+ *                                                              *
+ * With bcdUSB >= 2.10 Windows asks for the BOS, finds the      *
+ * "MS OS 2.0" platform capability and then fetches this        *
+ * descriptor set with a vendor request.  The "WINUSB"          *
+ * compatible ID makes Windows load winusb.sys for interface 0  *
+ * without Zadig.  Linux ignores all of it.                     *
+ *---------------------------------------------------------------*/
+#define MS_OS20_VENDOR_CODE 0x01
+
+__code uint8_t bos_desc[] = {
+    0x05, 0x0F,             /* bLength, BOS descriptor          */
+    0x21, 0x00,             /* wTotalLength = 33                */
+    0x01,                   /* bNumDeviceCaps                   */
+
+    /* Platform capability, MS OS 2.0 */
+    0x1C, 0x10,             /* bLength, DEVICE_CAPABILITY       */
+    0x05,                   /* bDevCapabilityType = PLATFORM    */
+    0x00,                   /* bReserved                        */
+    /* UUID {D8DD60DF-4589-4CC7-9CD2-659D9E648A9F}, little endian */
+    0xDF, 0x60, 0xDD, 0xD8, 0x89, 0x45, 0xC7, 0x4C,
+    0x9C, 0xD2, 0x65, 0x9D, 0x9E, 0x64, 0x8A, 0x9F,
+    0x00, 0x00, 0x03, 0x06, /* dwWindowsVersion 0x06030000      */
+    0x1E, 0x00,             /* wMSOSDescriptorSetTotalLength 30 */
+    MS_OS20_VENDOR_CODE,    /* bMS_VendorCode                   */
+    0x00                    /* bAltEnumCode                     */
+};
+
+/* The device is single-interface and non-composite (bDeviceClass = 0xFF),
+ * so per the spec the set is just the header plus one feature descriptor
+ * that applies to the whole device - no configuration/function subsets.
+ * Those are only for composite devices handled by usbccgp.sys. */
+__code uint8_t msos_desc[] = {
+    /* Set header */
+    0x0A, 0x00,             /* wLength = 10                     */
+    0x00, 0x00,             /* wDescriptorType = SET_HEADER     */
+    0x00, 0x00, 0x03, 0x06, /* dwWindowsVersion 0x06030000      */
+    0x1E, 0x00,             /* wTotalLength = 30                */
+
+    /* Compatible ID feature, applies to the whole device */
+    0x14, 0x00,             /* wLength = 20                     */
+    0x03, 0x00,             /* wDescriptorType = COMPATIBLE_ID  */
+    'W', 'I', 'N', 'U', 'S', 'B', 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 };
 
 __code uint8_t lang_desc[] = {0x04, 0x03, 0x09, 0x04};
@@ -588,6 +650,25 @@ static void ep0_setup(void)
 #endif
 
     if ((UsbSetupBuf->bRequestType & USB_REQ_TYP_MASK) == USB_REQ_TYP_VENDOR) {
+        /* wIndex is 7 (MS_OS_20_DESCRIPTOR_INDEX) in the spec; some hosts
+         * send 0, so it is not checked here. */
+        if (req == MS_OS20_VENDOR_CODE && bridge_mode()) {
+            /* Windows descriptor set: copy it out and answer in one go. */
+            uint8_t i;
+
+            len = sizeof(msos_desc);
+            if (ep0_rem > len) {
+                ep0_rem = len;
+            }
+            len = ep0_rem >= EP0_SIZE ? EP0_SIZE : ep0_rem;
+            for (i = 0; i < len; i++) {
+                ep0_buf[i] = msos_desc[i];
+            }
+            UEP0_T_LEN = len;
+            UEP0_CTRL = bUEP_R_TOG | bUEP_T_TOG | UEP_R_RES_ACK |
+                        UEP_T_RES_ACK;
+            return;
+        }
         if (req != VENDOR_REQ_STATUS) {
             goto stall;
         }
@@ -614,6 +695,13 @@ static void ep0_setup(void)
     switch (req) {
     case USB_GET_DESCRIPTOR:
         switch (UsbSetupBuf->wValueH) {
+        case 0x0F: /* BOS: only the bridge personality advertises it */
+            if (!bridge_mode()) {
+                goto stall;
+            }
+            ep0_rom_src = bos_desc;
+            len = sizeof(bos_desc);
+            break;
 #if USB_CDC
         case 0x01:
             ep0_rom_src = usb_cdc_mode ? dev_desc_cdc : dev_desc;

@@ -144,9 +144,10 @@ Device identity:
 | Item | Value |
 |---|---|
 | VID / PID | `0x1A86` / `0x5507` |
-| Interface | 0, class `0xFF` (vendor specific), no driver bound |
+| Interface | 0, class `0xFF` (vendor specific), no system driver |
 | Bulk OUT | `0x03`, 64 bytes |
 | Bulk IN | `0x82`, 64 bytes |
+| BOS | MS OS 2.0 descriptors, compatible ID `WINUSB` (bridge mode only) |
 
 Linux: install the udev rule once (the file is in the repository):
 
@@ -157,10 +158,15 @@ sudo udevadm trigger
 # unplug and replug
 ```
 
-Windows: `pip install pyusb libusb-package`, then bind interface 0 to WinUSB
-with [Zadig](https://zadig.akeo.ie/) (Options -> List All Devices ->
-`ch552-spi (Interface 0)` -> WinUSB -> Replace Driver). The WCH ISP bootloader
-is a different VID:PID (`4348:55E0`) and is not affected.
+Windows: just `pip install pyusb libusb-package`. **Zadig is not needed** -
+the firmware carries MS OS 2.0 descriptors (compatible ID `WINUSB`), so
+Windows 10/11 loads `winusb.sys` automatically. If you are on Windows 7/8
+or the device shows a warning in Device Manager, fall back to
+[Zadig](https://zadig.akeo.ie/) (Options -> List All Devices ->
+`ch552-spi (Interface 0)` -> WinUSB -> Replace Driver). The WCH ISP
+bootloader is a different VID:PID (`4348:55E0`) and is not affected.
+The `make CDC=1` serial personality (`1a86:5508`) uses `usbser.sys`
+instead, not this path.
 
 ### Ready-made probe
 
@@ -278,7 +284,7 @@ long-term stability.
 
 ## Version
 
-* Firmware 1.6 / protocol 1.0
+* Firmware 1.7 / protocol 1.0
 * Target: CH552 (CH554 compatible, but USB host mode is not used)
 
 ## References

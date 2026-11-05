@@ -167,9 +167,10 @@ CH552 编程器板：
 | 项目 | 值 |
 |------|-----|
 | VID / PID | `0x1A86` / `0x5507` |
-| 接口 | 0，class `0xFF`（厂商自定义），无驱动绑定 |
+| 接口 | 0，class `0xFF`（厂商自定义），无系统驱动 |
 | Bulk OUT | `0x03`，64 字节 |
 | Bulk IN  | `0x82`，64 字节 |
+| BOS | MS OS 2.0 描述符，Compatible ID = `WINUSB`（仅桥模式） |
 
 Linux 下装一次 udev 规则即可免 root（仓库里已带该文件）：
 
@@ -182,16 +183,22 @@ sudo udevadm trigger
 
 规则内容是给 `plugdev` 组读写权限（`MODE="0660", GROUP="plugdev"`）。
 
-Windows 下需要两步：
+Windows 下只需要装 pyusb 的 DLL：
 
 1. `pip install pyusb libusb-package` —— 后者提供 `libusb-1.0.dll`，
    pyusb 自己不带（脚本会自动检测并使用）。
-2. 用 [Zadig](https://zadig.akeo.ie/) 给接口 0 绑定 WinUSB：
-   `Options → List All Devices` → 选 `ch552-spi (Interface 0)` →
-   `WinUSB` → `Replace Driver`，完成后拔插一次。
+2. **不需要 Zadig**：固件带 MS OS 2.0 描述符（Compatible ID `WINUSB`），
+   Windows 10/11 会自动加载 `winusb.sys`。插上设备后在设备管理器里
+   应看到 `ch552-spi`，直接用 `pyusb` 即可。
+
+如果用的是 Windows 7/8（不认 MS OS 2.0），或者设备管理器里显示黄色感叹号，
+再退回 [Zadig](https://zadig.akeo.ie/)：`Options → List All Devices` →
+选 `ch552-spi (Interface 0)` → `WinUSB` → `Replace Driver`，完成后拔插一次。
 
 接口是厂商自定义类，不会与任何系统驱动冲突。烧录用的 WCH bootloader 是
 另一个 VID:PID（`4348:55E0`），不受这个绑定影响。
+`make CDC=1` 的串口人格（`1a86:5508`）不走这条路径，Windows 会自动用
+`usbser.sys`。
 
 ### 现成的探测工具
 
@@ -303,7 +310,7 @@ print("id", r[2:5].hex())                  # r[1] 是发送 0x9F 时的无效字
 
 ## 版本
 
-* 固件 1.6 / 协议 1.0
+* 固件 1.7 / 协议 1.0
 * 目标芯片：CH552（CH554 兼容，但本固件未使用 USB Host 功能）
 
 ## 参考
