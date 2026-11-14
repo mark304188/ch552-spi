@@ -77,6 +77,29 @@ void cdc_set_baud(uint32_t baud)
 
 static void uart1_init(uint32_t baud)
 {
+    /* TXD1 (P1.7) push-pull output, RXD1 (P1.6) high-impedance input.
+     *
+     * The reset default for both pins is quasi-bidirectional (open drain
+     * with a weak internal pull-up).  That is fine for a direct 5 V UART
+     * cable but marginal through the board's TXB0106 level translator: a
+     * weak pull-up on RX forms a divider with the translator's 4 kOhm weak
+     * buffer and softens the edge its one-shot must detect, while an
+     * open-drain TX cannot drive the translator cleanly at all.
+     *
+     * TXD1: push-pull (bSCK = bit 7) for sharp edges.  Set the latch high
+     * first so UART idle stays high and no spurious start bit is generated
+     * while switching modes.
+     * RXD1: pure high-Z input (bMISO = bit 6, MOD_OC=0 / DIR_PU=0), exactly
+     * the SPI MISO configuration - no pull-up to fight the translator.
+     *
+     * Only P1 bits 6 and 7 are touched.  This is a CDC-only path: spi_init()
+     * (which configures P1.5/6/7 for SPI) never runs in this personality, so
+     * SPI and I2C/EEPROM modes are unaffected. */
+    P1 |= (uint8_t)bSCK;
+    P1_MOD_OC &= ~(uint8_t)(bSCK | bMISO);
+    P1_DIR_PU |= (uint8_t)bSCK;
+    P1_DIR_PU &= ~(uint8_t)bMISO;
+
     /* 8-bit UART, receive enabled; bit 6 is a reserved read-only 1. */
     SCON1 = 0x70;
     cdc_set_baud(baud);
