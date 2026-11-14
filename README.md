@@ -220,7 +220,7 @@ python3 host/nor_id.py --div 8    # 3 MHz，线长时更稳
 ```
 
 ```
-桥       : 固件 v1.6, 协议 v1
+桥       : 固件 v1.7, 协议 v1
 SPI      : mode 0, SCK = 6.0 MHz (div=4)
 
 JEDEC ID : EF 40 16 00

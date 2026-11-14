@@ -18,7 +18,7 @@ python3 host/nor_id.py -v         # 打印收发的原始 USB 帧
 输出示例：
 
 ```
-桥       : 固件 v1.6, 协议 v1
+桥       : 固件 v1.7, 协议 v1
 SPI      : mode 0, SCK = 6.0 MHz (div=4)
 
 JEDEC ID : EF 40 16 00
@@ -31,7 +31,7 @@ JEDEC ID : EF 40 16 00
 `--status` 输出示例（bulk 不工作时用它判断固件是否活着）：
 
 ```
-桥       : 固件 v1.6, 协议 v1
+桥       : 固件 v1.7, 协议 v1
 寄存器   : UEP2_3_MOD=95 UEP2_CTRL=02 UEP3_CTRL=02 UEP3_DMA_L=40
 主循环   : tick=2856 phase=0 cmd=0x00
 中断计数 : isr=157 setup=50 out=0 in=0
