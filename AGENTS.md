@@ -32,16 +32,16 @@ CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出�
 5. **端点缓冲布局固定**（绝对地址，不能重叠）：
    ```
    0x0000 ep0_buf[64]   0x0040 ep3_buf[128]
-   0x00C0 ep2_buf[128]  0x0140 usb_reply_buf[192]
-   0x0200 ...           编译器 xdata（512 B）
+   0x00C0 ep2_buf[128]  0x0140 usb_reply_buf[176]
+   0x01F0 ep1_buf[16]   0x0200 ...          编译器 xdata（512 B）
    ```
-   `make CDC=1` 时回包暂存缩到 176 B（0x0140–0x01EF），
-   0x01F0 起 16 B 给 EP1 通知端点。
+   默认构建（含 CDC）回包暂存 176 B（0x0140–0x01EF），0x01F0 起 16 B
+   给 EP1 通知端点；`make CDC=0` 时回包暂存恢复 192 B。
 6. **iRAM 已经排满（DSEG ~82 B / 128）**。新函数一律不要用普通局部变量
    （SDCC 会静态分配到 DSEG 并让链接失败 `Could not get N consecutive
    bytes`），改用 `__xdata` 局部或文件级 `__xdata` 静态变量，栈保持 ≥90 B。
    热路径上的小计数器（`stream_read` 的 `n`/`spins`）可以留在 DSEG。
-7. **CDC 串口是可选构建**（`make CDC=1`，P3.3 拉低选串口，PID 0x5508）。
+7. **CDC 串口默认编入构建**（`make CDC=0` 可排除；P3.3 拉低选串口，PID 0x5508）。
    所有代码必须在 `#if USB_CDC` 里；PID 必须和桥的 0x5507 分开，否则
    Windows 一个 VID:PID 只能绑一个驱动。CDC 类请求号记牢：
    **0x20=SET_LINE_CODING（带 7 字节 OUT）**、0x21=GET_LINE_CODING（IN 7）、
@@ -83,7 +83,7 @@ CH552（8051 内核）做的 USB-SPI 桥：USB 全速 bulk 进，硬件 SPI 出�
 make                 # 5V / 24 MHz（默认），SPI 最高 12 MHz
 make VCC=3V3         # 3.3V / 12 MHz，SPI 最高 6 MHz
 make DIAG_LATENCY=1  # 带延迟诊断（默认构建必须与发布版一致）
-make CDC=1           # 增加 USB CDC 串口模式（P3.3 拉低进串口）
+make CDC=0           # 排除 USB CDC 串口模式（更小的纯桥镜像）
 make flash           # ch55xtool，需要板子先按住 BOOT 上电
 ```
 
@@ -138,7 +138,7 @@ firmware/src/usb.c           描述符、EP0、ISR、双缓冲、EP0 状态查�
 firmware/src/protocol.c      命令分发、流式传输、NOR/NAND 加速命令
 firmware/src/spi.c           SPI0 主机驱动（性能关键路径）
 firmware/src/i2c.c           软件 I2C（24Cxx，复用 SPI 引脚）
-firmware/src/cdc.c           USB CDC 串口模式（make CDC=1，UART1 在 P1.6/P1.7）
+firmware/src/cdc.c           USB CDC 串口模式（默认编入，make CDC=0 排除）
 host/nor_id.py               ID 探测 + 状态查询 + Bridge 类
 host/speedtest.py            NOR 测速（--engine host|fw）
 host/nand_speedtest.py       NAND 测速（--ecc none|ondie|host）

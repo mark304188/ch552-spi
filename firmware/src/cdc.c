@@ -1,5 +1,5 @@
 /*==========================================================================*
- * cdc.c - USB CDC-ACM <-> UART1 bridge (optional, `make CDC=1`)
+ * cdc.c - USB CDC-ACM <-> UART1 bridge (default build, `make CDC=0` excludes it)
  *
  * The device enumerates as a plain CDC-ACM serial port (PID 0x5508) and
  * forwards bytes between the USB bulk endpoints and UART1 on P1.6/P1.7:

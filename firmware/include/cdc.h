@@ -1,7 +1,8 @@
 /*==========================================================================*
- * cdc.h - optional USB CDC-ACM serial personality
+ * cdc.h - USB CDC-ACM serial personality
  *
- * Only compiled with `make CDC=1`.  At boot P3.3 selects the personality:
+ * Compiled by default (`make CDC=0` excludes it).  At boot P3.3 selects the
+ * personality:
  *
  *     P3.3 high (or floating, internal pull-up) -> USB-SPI bridge
  *     P3.3 low                                 -> CDC serial on P1.6/P1.7

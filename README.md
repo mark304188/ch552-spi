@@ -32,9 +32,10 @@ Linux 下用 libusb/usbfs 即可，无需内核驱动。接口协议见
 * **同一个 8-pin 座子也支持 24Cxx I²C EEPROM**：固件把 MOSI/SCK 临时当作
   SDA/SCL（开漏 + 内部上拉），地址脚 A0–A2 由 P1.4/P1.6/P3.2 驱动，
   WP 由 P3.4 控制，不需要改板。
-* **可选的 USB CDC 串口模式**（`make CDC=1`）：启动时 P3.3 为低就枚举成
-  `1a86:5508` 的 CDC-ACM 串口（UART1 在 P1.6/P1.7），为高/悬空则仍是
-  本桥。两种人格不会同时运行，默认构建完全不含这部分代码。
+* **USB CDC 串口模式（默认编入）**：启动时 P3.3 为低就枚举成 `1a86:5508`
+  的 CDC-ACM 串口（UART1 在 P1.6/P1.7），为高/悬空则仍是本桥。两种人格
+  不会同时运行；这段代码在 P3.3 不为低时完全不执行，需要更小的纯桥镜像
+  可用 `make CDC=0` 排除。
 
 ## 目录结构
 
@@ -46,7 +47,7 @@ Linux 下用 libusb/usbfs 即可，无需内核驱动。接口协议见
 │   │   ├── ch554_usb.h         USB 协议常量 / 描述符结构
 │   │   ├── spi.h               SPI 主机驱动接口
 │   │   ├── i2c.h               软件 I2C 接口（24Cxx）
-│   │   ├── cdc.h               CDC 串口模式接口（make CDC=1）
+│   │   ├── cdc.h               CDC 串口模式接口（默认编入）
 │   │   ├── usb.h               USB 设备核心接口
 │   │   ├── protocol.h          USB-SPI 协议定义
 │   │   ├── board.h             板级引脚配置
@@ -57,7 +58,7 @@ Linux 下用 libusb/usbfs 即可，无需内核驱动。接口协议见
 │       ├── protocol.c          命令分发、流式传输、NOR/NAND/I2C 命令
 │       ├── spi.c               SPI0 驱动（性能关键路径）
 │       ├── i2c.c               软件 I2C（24Cxx）
-│       ├── cdc.c               CDC 串口 ↔ UART1（make CDC=1）
+│       ├── cdc.c               CDC 串口 ↔ UART1（默认编入）
 │       ├── board.c             板级引脚驱动
 │       └── debug.c             时钟配置、延时
 ├── docs/
@@ -92,10 +93,10 @@ sudo apt install sdcc
 # 或下载官方二进制包，解压后把 bin 加入 PATH
 # https://sourceforge.net/projects/sdcc/files/sdcc-linux-amd64/
 
-make                      # 24 MHz，USB 5V 供电（默认，与发布固件一致）
+make                      # 24 MHz，USB 5V 供电（默认，与发布固件一致，含 CDC）
 make VCC=3V3              # 3.3V 供电（12 MHz，等价于 FREQ_SYS=12000000）
 make DIAG_LATENCY=1       # 带 Timer0 延迟诊断（EP0 状态 64 字节）
-make CDC=1                # 额外支持 USB CDC 串口模式（P3.3 拉低进入）
+make CDC=0                # 排除 USB CDC 串口模式（更小的纯桥镜像）
 ```
 
 `make DIAG_LATENCY=1` 只在排查吞吐问题时使用：它会在 USB 等待和 SPI 搬移处插入
@@ -114,10 +115,11 @@ build/ch552_spi_bridge.hex   Intel HEX，用 WCHISPTool 烧录
 build/ch552_spi_bridge.bin   原始二进制，用 ch55xtool / librech551 烧录
 ```
 
-默认构建约 10.2 KB（可用 14 KB），`make CDC=1` 约 11.4 KB。RAM：xRAM
-端点缓冲固定占 0x0000–0x01FF（EP0 64B + EP3 双 64B + EP2 双 64B + 回包
-暂存；CDC 构建把回包暂存缩到 176 B，末 16 B 给 EP1 通知端点），编译器
-xdata 从 0x0200 起 512 B，iRAM 留约 119 B（CDC 构建 103 B）栈空间。
+默认构建（含 CDC）约 11.6 KB 代码（可用 14 KB），`make CDC=0` 约 10.4 KB。
+RAM：xRAM 端点缓冲固定占 0x0000–0x01FF（EP0 64B + EP3 双 64B + EP2 双
+64B + 回包暂存；默认回包暂存 176 B，末 16 B 给 EP1 通知端点，`CDC=0`
+时为 192 B），编译器 xdata 从 0x0200 起 512 B，iRAM 留约 103 B
+（`CDC=0` 时 116 B）栈空间。
 
 ### 烧录
 
@@ -147,13 +149,13 @@ CH552 编程器板：
 | P1.4  | 输出 | CS#       | 软件片选，可在 `board.h` 改 |
 | P3.2  | 输出 | /WP       | 推挽，上电为高（可写），`board.h` 可改 |
 | P3.4  | 输出 | /HOLD     | 推挽，上电为高（正常响应），`board.h` 可改 |
-| P3.3  | 输入 | —         | `make CDC=1` 时低电平选择 CDC 串口（PID 0x5508），高/悬空为桥 |
+| P3.3  | 输入 | —         | 低电平选择 CDC 串口（PID 0x5508），高/悬空为桥（CDC 默认编入） |
 | 3V3   | 电源 | VCC       | CH552 内部 LDO 输出能力有限，建议外部 3.3 V |
 | GND   | —    | GND       | |
 
 > 注意：CH552 的 P1.6 同时是 UART1 的 RXD、P1.7 是 UART1 的 TXD。
-> 默认构建不使用 UART1；`make CDC=1` 的串口模式会用它们，两种模式不会
-> 同时运行，所以不冲突。UART0（P3.0/P3.1）保留给调试口。
+> 桥人格不使用 UART1；仅在 P3.3 拉低的 CDC 串口人格里才会用到，两种模式
+> 不会同时运行，所以不冲突。UART0（P3.0/P3.1）保留给调试口。
 >
 > 24Cxx 插同一座子时：SDA=P1.5、SCL=P1.7、A0=P1.4、A1=P1.6、A2=P3.2、
 > WP=P3.4（详见 `docs/hardware.md` 4.2 节）。
@@ -197,7 +199,7 @@ Windows 下只需要装 pyusb 的 DLL：
 
 接口是厂商自定义类，不会与任何系统驱动冲突。烧录用的 WCH bootloader 是
 另一个 VID:PID（`4348:55E0`），不受这个绑定影响。
-`make CDC=1` 的串口人格（`1a86:5508`）不走这条路径，Windows 会自动用
+CDC 串口人格（`1a86:5508`，P3.3 拉低）不走这条路径，Windows 会自动用
 `usbser.sys`。
 
 ### 现成的探测工具

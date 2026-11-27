@@ -76,10 +76,10 @@ Requires SDCC 4.x (4.2.0 recommended).
 
 ```bash
 sudo apt install sdcc          # Debian/Ubuntu
-make                           # 24 MHz, 5 V supply (default, release build)
+make                           # 24 MHz, 5 V supply (default, release build, includes CDC)
 make VCC=3V3                   # 3.3 V -> 12 MHz, SPI up to 6 MHz
 make DIAG_LATENCY=1            # Timer0 latency diagnostics (64-byte status)
-make CDC=1                     # add a USB CDC serial mode (P3.3 low)
+make CDC=0                     # omit the USB CDC serial mode (smaller bridge)
 ```
 
 `make DIAG_LATENCY=1` is only for throughput investigations: it inserts Timer0 marks
@@ -99,11 +99,13 @@ build/ch552_spi_bridge.hex   Intel HEX, flash with WCHISPTool
 build/ch552_spi_bridge.bin   raw binary, flash with ch55xtool / librech551
 ```
 
-The default build is about 10.2 KB of the 14 KB available (`make CDC=1`
-is about 11.4 KB). xRAM:
+The default build (with CDC) is about 11.6 KB of the 14 KB available
+(`make CDC=0` is about 10.4 KB). xRAM:
 0x0000-0x01FF is reserved for the USB endpoint buffers (EP0 64 B, EP3 2x64 B,
-EP2 2x64 B, 192 B reply staging); the compiler's xdata starts at 0x0200
-(512 B); about 119 B of iRAM is left for the stack (103 B with CDC).
+EP2 2x64 B, reply staging - 176 B by default with 16 B of the tail given to
+the EP1 notification endpoint, 192 B with `CDC=0`); the compiler's xdata
+starts at 0x0200 (512 B); about 103 B of iRAM is left for the stack (116 B
+with `CDC=0`).
 
 ### Flashing
 
@@ -127,15 +129,15 @@ defaults match the common CH552 programmer boards:
 | P1.5 | out | SI / IO0 | SPI0 MOSI |
 | P1.4 | out | CS# | software CS, change in `board.h` |
 | P3.2 | out | /WP | push-pull, high at boot |
-| P3.3 | in | - | with `make CDC=1`, low selects the CDC serial port (PID 0x5508) |
+| P3.3 | in | - | low selects the CDC serial port (PID 0x5508), high/floating is the bridge |
 | P3.4 | out | /HOLD | push-pull, high at boot |
 | 3V3 | power | VCC | external 3.3 V recommended |
 | GND | - | GND | |
 
-Note: P1.6/P1.7 are also UART1 RXD/TXD. The default build does not use
-UART1; `make CDC=1` does, in the serial personality - the two never run at
-the same time. UART0 (P3.0/P3.1) is kept for debugging, and 24Cxx parts use
-SDA=P1.5, SCL=P1.7, A0=P1.4, A1=P1.6, A2=P3.2, WP=P3.4 in the same socket.
+Note: P1.6/P1.7 are also UART1 RXD/TXD. The bridge personality does not use
+UART1; only the CDC serial personality (P3.3 low) does - the two never run
+at the same time. UART0 (P3.0/P3.1) is kept for debugging, and 24Cxx parts
+use SDA=P1.5, SCL=P1.7, A0=P1.4, A1=P1.6, A2=P3.2, WP=P3.4 in the same socket.
 
 ## Host side
 
@@ -165,7 +167,7 @@ or the device shows a warning in Device Manager, fall back to
 [Zadig](https://zadig.akeo.ie/) (Options -> List All Devices ->
 `ch552-spi (Interface 0)` -> WinUSB -> Replace Driver). The WCH ISP
 bootloader is a different VID:PID (`4348:55E0`) and is not affected.
-The `make CDC=1` serial personality (`1a86:5508`) uses `usbser.sys`
+The CDC serial personality (`1a86:5508`, P3.3 low) uses `usbser.sys`
 instead, not this path.
 
 ### Ready-made probe

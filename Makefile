@@ -58,15 +58,17 @@ C_FILES := \
 	$(SRC_DIR)/i2c.c \
 	$(SRC_DIR)/debug.c
 
-# Optional USB CDC-ACM serial personality: `make CDC=1` adds a second USB
-# mode selected at boot by P3.3 (low = serial on P1.6/P1.7, high = bridge).
-# The default build is SPI-only and does not compile any of it.
-ifdef CDC
+# USB CDC-ACM serial personality.  It is part of the default build: the extra
+# code only activates when P3.3 is pulled low at boot, so a board with P3.3
+# high or floating still enumerates as the plain SPI bridge.  Exclude it for a
+# smaller image with an explicit `make CDC=0`.
+ifneq ($(CDC),0)
 CFLAGS_CDC := -DUSB_CDC=1
 C_FILES += $(SRC_DIR)/cdc.c
-$(info Build: USB CDC serial mode enabled (P3.3 low = CDC, high = bridge))
+$(info Build: USB CDC serial mode enabled (P3.3 low = CDC, high = bridge); pass CDC=0 to exclude)
 else
 CFLAGS_CDC :=
+$(info Build: USB CDC serial mode excluded (CDC=0))
 endif
 
 INCLUDES := -I$(INC_DIR)

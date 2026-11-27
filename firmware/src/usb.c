@@ -7,7 +7,8 @@
  *   0x0000  ep0_buf[64]        EP0 IN/OUT (shared single buffer)
  *   0x0040  ep3_buf[128]       EP3 OUT 0x03, dual 64B buffers
  *   0x00C0  ep2_buf[128]       EP2 IN  0x82, dual 64B buffers
- *   0x0140  usb_reply_buf[192] staging for multi-frame IN replies
+ *   0x0140  usb_reply_buf[176] staging for IN replies (192 when CDC=0)
+ *   0x01F0  ep1_buf[16]        CDC notification endpoint (kept NAK-ing)
  *   0x0200 ......              free for the C compiler's xdata
  *
  * Endpoint modes:
@@ -94,7 +95,7 @@ __code uint8_t cfg_desc[] = {
 extern uint8_t usb_cdc_mode; /* defined with the CDC descriptors below */
 #endif
 
-/* 1 in the SPI-bridge personality; 0 when the CDC build is running as
+/* 1 in the SPI-bridge personality; 0 when the CDC personality is running as
  * the serial port (that one must keep usbser.sys, not WinUSB). */
 static uint8_t bridge_mode(void)
 {
@@ -162,7 +163,7 @@ __code uint8_t seri_desc[] = {0x0A, 0x03, '0', 0, '0', 0, '0', 0, '1', 0};
 
 #if USB_CDC
 /*---------------------------------------------------------------*
- * CDC-ACM personality (make CDC=1)                             *
+ * CDC-ACM personality (default)                                *
  *                                                              *
  * A separate PID is essential on Windows: one driver binding   *
  * per VID:PID, and the bridge needs WinUSB while the serial    *
